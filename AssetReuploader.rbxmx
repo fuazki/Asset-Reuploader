@@ -1,0 +1,5707 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<External>null</External>
+	<External>nil</External>
+	<Item class="Folder" referent="RBX9B1357D9C0DF4BF7875C3D2D14A6C8B9">
+		<Properties>
+			<BinaryString name="AttributesSerialize"></BinaryString>
+			<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+			<bool name="DefinesCapabilities">false</bool>
+			<string name="Name">AssetReuploader</string>
+			<int64 name="SourceAssetId">-1</int64>
+			<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+		</Properties>
+		<Item class="Script" referent="RBX1F017A6B4A3A4B3A8E2BC7087D978519">
+			<Properties>
+				<ProtectedString name="Source"><![CDATA[--!strict
+local UiLibrary = require("./Plugin/UiLibrary")
+local App = require("./Plugin/App")
+
+local RunService = game:GetService("RunService")
+
+if not RunService:IsEdit() then
+	return
+end
+
+local currentVersion = script.Parent.Version.Value
+
+local toolbar = plugin:CreateToolbar("Asset Reuploader")
+local widget = plugin:CreateDockWidgetPluginGui(
+	"Asset Reuploader",
+	DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, false, true, 500, 250, 500, 250)
+)
+
+local toggleButton = toolbar:CreateButton("Toggle Gui", "Toggle gui visibility", "rbxassetid://139518452938878")
+toggleButton.Click:Connect(function() widget.Enabled = not widget.Enabled end)
+
+widget:GetPropertyChangedSignal("Enabled"):Connect(function() toggleButton:SetActive(widget.Enabled) end)
+widget.Title = `Asset Reuploader {currentVersion}`
+
+if plugin:GetSetting("Port") == nil then
+	plugin:SetSetting("Port", 38073)
+end
+
+local ui = UiLibrary.new(widget, plugin)
+App.init(ui, plugin)
+
+plugin.Unloading:Once(function()
+	ui:Destroy()
+end)
+]]></ProtectedString>
+				<bool name="Disabled">false</bool>
+				<Content name="LinkedSource"><null></null></Content>
+				<token name="RunContext">3</token>
+				<string name="ScriptGuid">{8322C8A1-60C8-4B75-8DB1-B2F3A3423AF7}</string>
+				<BinaryString name="AttributesSerialize"></BinaryString>
+				<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+				<bool name="DefinesCapabilities">false</bool>
+				<string name="Name">Plugin</string>
+				<int64 name="SourceAssetId">-1</int64>
+				<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+			</Properties>
+			<Item class="ModuleScript" referent="RBXE8D972BD30B447A594E0A4FB2B64C77B">
+				<Properties>
+					<Content name="LinkedSource"><null></null></Content>
+					<ProtectedString name="Source"><![CDATA[--!strict
+local App = {}
+
+local UiLibrary = require("./UiLibrary")
+
+local currentVersion = script.Parent.Parent.Version.Value
+local tabOrder = {
+    "Animation",
+    "Sound",
+    "Mesh",
+    "Replace",
+    "Filter",
+    "Settings"
+}
+
+
+
+function App.init(ui: UiLibrary.Ui, plugin: Plugin)
+    for _, tabName in tabOrder do
+        local tab = script.Tabs:FindFirstChild(tabName)
+        assert(tab, "tab not found")
+        task.spawn(require(tab), ui, plugin)
+    end
+
+
+end
+
+return App]]></ProtectedString>
+					<string name="ScriptGuid">{BB1BE6E9-2677-4247-A945-2368564A2C8B}</string>
+					<BinaryString name="AttributesSerialize"></BinaryString>
+					<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+					<bool name="DefinesCapabilities">false</bool>
+					<string name="Name">App</string>
+					<int64 name="SourceAssetId">-1</int64>
+					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+				</Properties>
+				<Item class="ModuleScript" referent="RBX9DE1DEB8D36D4BE5B3CADEC2BAAD26E8">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local AssetIdFilter = {}
+
+local getAssetIds = require("./AssetIdFilter/GetAssetIds")
+local changeIds = require("./AssetIdFilter/ChangeIds")
+
+export type FilterOptions = getAssetIds.FilterOptions
+
+function AssetIdFilter.filterInstances(filterOptions: getAssetIds.FilterOptions): { [number]: { Instance } }
+    return getAssetIds(filterOptions)
+end
+
+function AssetIdFilter.getIdArray(filteredIds: { [number]: { Instance } } ): { number }
+    local idArray = {}
+    for id, _ in filteredIds do
+        table.insert(idArray, id)
+    end
+    return idArray
+end
+
+function AssetIdFilter.replaceIds(filteredIds: { [number]: { Instance } }, idsToChange: { changeIds.IdPair })
+    changeIds(filteredIds, idsToChange)
+end
+
+return AssetIdFilter
+]]></ProtectedString>
+						<string name="ScriptGuid">{DE3066AF-DF5A-4F4C-867F-54F276D49D8D}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">AssetIdFilter</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+					<Item class="ModuleScript" referent="RBX0D0743BEBC9641EE9BA5D393C5CDAFF2">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local retry = require("../Retry")
+local WaitGroup = require("../WaitGroup")
+
+local ScriptEditorService = game:GetService("ScriptEditorService")
+local AssetService = game:GetService("AssetService")
+
+export type IdPair = {
+	newId: number,
+	oldId: number
+}
+
+local function setScriptIds(scriptInstance: LuaSourceContainer, idsToChange: { IdPair })
+	local source = scriptInstance.Source
+	if not source then
+		warn(scriptInstance, "has nil source")
+		return
+	end
+
+	for _, idPair in idsToChange do
+		local oldId = idPair.oldId
+		local newId = idPair.newId
+		source = string.gsub(source, `%f[%d]{oldId}%f[%D]`, tostring(newId))
+	end
+
+	if #source > 200_000 then
+		ScriptEditorService:UpdateSourceAsync(scriptInstance, function() return source end)
+	else
+		scriptInstance.Source = source
+	end
+end
+
+local function setAnimationId(animation: Animation, oldId: number, newId: number)
+	animation.AnimationId = string.gsub(animation.AnimationId, tostring(oldId), tostring(newId))
+end
+
+local function setSoundId(sound: Sound, oldId: number, newId: number)
+	sound.SoundId = string.gsub(sound.SoundId, tostring(oldId), tostring(newId))
+end
+
+local function setNumberValueId(numValue: NumberValue | IntValue, _: number, newId: number)
+	numValue.Value = newId
+end
+
+local function setStringValueIds(strValue: StringValue, oldId: number, newId: number)
+	strValue.Value = string.gsub(strValue.Value, tostring(oldId), tostring(newId))
+end
+
+local function setCharacterMesh(characterMesh: CharacterMesh, _: number, newId: number)
+	characterMesh.MeshId = newId
+end
+
+local function setMeshPart(meshPart: MeshPart, oldId: number, newId: number)
+	local contentRetrieved, content: Content = retry(3, Content.fromAssetId, newId)
+	if not contentRetrieved then
+		warn(`failed to get content from {newId}, skipping {oldId}`)
+		return
+	end
+
+	local tempMeshPart = AssetService:CreateMeshPartAsync(content, {
+		CollisionFidelity = meshPart.CollisionFidelity,
+		RenderFidelity = meshPart.RenderFidelity,
+		FluidFidelity = meshPart.FluidFidelity
+	} :: any)
+
+	local success, result = pcall(function()
+		(meshPart :: any):ApplyMesh(tempMeshPart)
+		meshPart.CollisionFidelity = tempMeshPart.CollisionFidelity
+		meshPart.RenderFidelity = tempMeshPart.RenderFidelity
+	end)
+
+	tempMeshPart:Destroy()
+
+	if not success then
+		error(result)
+	end
+end
+
+local function setSpecialMesh(specialMesh: SpecialMesh, oldId: number, newId: number)
+	specialMesh.MeshId = string.gsub(specialMesh.MeshId, tostring(oldId), tostring(newId))
+end
+
+local instanceIdSetters = {
+	Animation = setAnimationId,
+	Sound = setSoundId,
+
+	NumberValue = setNumberValueId,
+	IntValue = setNumberValueId,
+	StringValue = setStringValueIds,
+
+	CharacterMesh = setCharacterMesh,
+	MeshPart = setMeshPart,
+	SpecialMesh = setSpecialMesh,
+}
+
+return function(filteredIds: { [number]: { Instance } }, idsToChange: { IdPair })
+	local waitGroup = WaitGroup.new()
+	local scriptIdChanges = {}
+
+	for _, idPair in idsToChange do
+		local oldId = idPair.oldId
+		local newId = idPair.newId
+
+		local instanceArray = filteredIds[oldId]
+		if not instanceArray then continue end
+
+		for _, instance in instanceArray do
+			if instance:IsA("LuaSourceContainer") then
+				if not scriptIdChanges[instance] then scriptIdChanges[instance] = {} end
+				table.insert(scriptIdChanges[instance], idPair)
+				continue
+			end
+
+			local className = instance.ClassName
+			local setInstanceId = instanceIdSetters[className]
+			if not setInstanceId then
+				warn(`{className} is not supported, skipping`)
+				continue
+			end
+
+			waitGroup:Add(function()
+				local success, result = pcall(setInstanceId :: any, instance, oldId, newId)
+				if not success then warn("Failed to change", instance, `{oldId} to {newId}:`, result) end
+			end)
+		end
+	end
+
+	for instance, idPairs in scriptIdChanges do
+		waitGroup:Add(function()
+			local success, result = pcall(setScriptIds, instance, idPairs)
+			if not success then warn("Failed to bulk change", instance, result) end
+		end)
+	end
+
+	waitGroup:Wait()
+end]]></ProtectedString>
+							<string name="ScriptGuid">{4CE56B91-3D91-4288-A033-732BA73ECF65}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">ChangeIds</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBXF36FF2BE3ABF450E98A07704683A0766">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local NUMBER_ONLY_FILTER = "%d+"
+
+export type FilterOptions = {
+	WhitelistedInstances: { string },
+	Instances: { Instance },
+}
+
+local function isValidId(id: number): boolean
+	if id == 0 or id % 1 ~= 0 then return false end
+
+	local idLength = math.floor(math.log10(math.abs(id))) + 1
+	return idLength >= 7 and idLength <= 15 -- 7 is minimum length requirement for develop get assets info endpoint do not change
+end
+
+local function getId(filteredInstance: Instance, possibleId: any): { [number]: { Instance } }
+	local id = tonumber(possibleId)
+	if not id or not isValidId(id) then return {} end
+
+	return { [id] = { filteredInstance } }
+end
+
+local function getStringIds(filteredInstance: Instance, str: string): { [number]: { Instance } }
+	local idMap = {}
+	for matchedString in string.gmatch(str, "%d+") do
+		local id = tonumber(matchedString)
+		if not id or idMap[id] or not isValidId(id) then continue end
+
+		idMap[id] = { filteredInstance }
+	end
+	return idMap
+end
+
+local function getAnimationId(animation: Animation): { [number]: { Instance } }
+	return getId(animation, string.match(animation.AnimationId, NUMBER_ONLY_FILTER))
+end
+
+local function getSoundId(sound: Sound): { [number]: { Instance } }
+	return getId(sound, string.match(sound.SoundId, NUMBER_ONLY_FILTER))
+end
+
+local function getScriptIds(scriptInstance: Script | LocalScript | ModuleScript): { [number]: { Instance } }
+	return getStringIds(scriptInstance, scriptInstance.Source)
+end
+
+local function getStringValueIds(strValue: StringValue): { [number]: { Instance } }
+	return getStringIds(strValue, strValue.Value)
+end
+
+local function getNumberValueId(numValue: NumberValue | IntValue): { [number]: { Instance } }
+	return getId(numValue, numValue.Value)
+end
+
+local function getCharacterMesh(characterMesh: CharacterMesh): { [number]: { Instance } }
+	return getId(characterMesh, characterMesh.MeshId)
+end
+
+local function getMeshPart(meshPart: MeshPart): { [number]: { Instance } }
+	return getId(meshPart, string.match(meshPart.MeshId, NUMBER_ONLY_FILTER))
+end
+
+local function getSpecialMesh(specialMesh: SpecialMesh): { [number]: { Instance } }
+	return getId(specialMesh, string.match(specialMesh.MeshId, NUMBER_ONLY_FILTER))
+end
+
+local BROAD_SCAN_CLASSES: { [string]: boolean } = {
+	LocalScript = true,
+	ModuleScript = true,
+	Script = true,
+	StringValue = true,
+	NumberValue = true,
+	IntValue = true,
+}
+
+local instanceIdGetters: { [string]: (instance: any) -> { [number]: { Instance } } } = {
+	Animation = getAnimationId,
+	Sound = getSoundId,
+
+	NumberValue = getNumberValueId,
+	IntValue = getNumberValueId,
+	StringValue = getStringValueIds,
+
+	CharacterMesh = getCharacterMesh,
+	MeshPart = getMeshPart,
+	SpecialMesh = getSpecialMesh,
+}
+
+local function createFilterMap(instanceFilter: { string }): { [string]: (instance: Instance) -> { [number]: { Instance } } }
+	local filterMap: { [string]: (instance: Instance) -> { [number]: { Instance } } } = {}
+	for _, className in instanceFilter do
+		if className == "LuaSourceContainer" then
+			filterMap["LocalScript"] = getScriptIds
+			filterMap["ModuleScript"] = getScriptIds
+			filterMap["Script"] = getScriptIds
+		else
+			assert(instanceIdGetters[className], `{className} is not a supported instance`)
+			filterMap[className] = instanceIdGetters[className]
+		end
+	end
+	return filterMap
+end
+
+local function merge(originalIdMap: { [number]: { Instance } }, otherIdMap: { [number]: { Instance } })
+	for id, instanceArray in otherIdMap do
+		local idInstances = originalIdMap[id]
+		if not idInstances then
+			originalIdMap[id] = instanceArray
+			continue
+		end
+
+		for _, instance in instanceArray do
+			if table.find(idInstances, instance) then continue end
+			table.insert(idInstances :: { any }, instance)
+		end
+	end
+end
+
+return function(filterOptions: FilterOptions): { [number]: { Instance } }
+	local idMap = {}
+	local filterMap = createFilterMap(filterOptions.WhitelistedInstances)
+	local broadScanMatches = 0
+
+	for _, instance in filterOptions.Instances do
+		local className = instance.ClassName
+		local parseId = filterMap[className]
+		if not parseId then continue end
+
+		local found = parseId(instance)
+		if BROAD_SCAN_CLASSES[className] and next(found) then
+			broadScanMatches += 1
+		end
+		merge(idMap, found)
+	end
+
+	if broadScanMatches > 0 then
+		warn(`Found {broadScanMatches} number-like id(s) inside scripts/values (Scripts/StrVals/NumVals scan). These are heuristic matches, not guaranteed real asset ids - review before trusting a large batch.`)
+	end
+
+	return idMap
+end
+]]></ProtectedString>
+							<string name="ScriptGuid">{0430CEAE-7057-49B2-9074-0BC4F63C6EE5}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">GetAssetIds</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+				</Item>
+				<Item class="ModuleScript" referent="RBX36A1304FC8C449B58B460039151B7E2D">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local retry = require(script.Parent.Retry)
+
+local HttpService = game:GetService("HttpService")
+
+local API_DUMP_URL = "https://raw.githubusercontent.com/MaximumADHD/Roblox-Client-Tracker/refs/heads/roblox/API-Dump.json"
+
+local ApiDump = {}
+
+local classIndexMap: { [string]: number } = {}
+local propertyCache: { [string]: { string } } = {}
+local cachedDump: ApiDump? = nil
+local blacklistedTags: { [string]: boolean } = {
+	Hidden = true,
+	ReadOnly = true,
+	NotScriptable = true
+}
+
+type Member = {
+	Category: string?,
+	MemberType: string,
+	Name: string,
+	Security: {
+		Read: string,
+		Write: string
+	},
+	Serialization: {
+		CanLoad: boolean,
+		CanSave: boolean
+	}?,
+	Tags: { string }?,
+	ThreadSafety: string,
+	ValueType: {
+		Category: string,
+		Name: string
+	}?,
+	Parameters: {
+		{
+			Name: string,
+			Type: {
+				Category: string,
+				Name: string
+			}
+		}
+	}?,
+	ReturnType: {
+		Category: string,
+		Name: string
+	}?
+}
+
+export type ApiDump = {
+	Classes: {
+		{
+			Members: { Member },
+			MemoryCategory: string,
+			Name: string,
+			Superclass: string,
+			Tags: { string }?
+		}
+	},
+	Enums: {
+		{
+			Items: {
+				{
+					Name: string,
+					Value: number
+				}
+			},
+			Name: string,
+			Tags: { string }?
+		}
+	},
+	Version: number
+}
+
+function ApiDump.isCached(): boolean
+	return cachedDump ~= nil
+end
+
+local function cacheDump(apiDump: ApiDump)
+	cachedDump = apiDump
+	propertyCache = {}
+
+	for i, class in apiDump.Classes do
+		classIndexMap[class.Name] = i
+	end
+end
+
+function ApiDump.get(): ApiDump?
+	if cachedDump then return cachedDump end
+
+	local success, response = retry(3, HttpService.GetAsync, HttpService, API_DUMP_URL)
+	if not success then
+		warn("Failed to get latest roblox API dump:", response)
+		return nil
+	end
+
+	local decodeSuccess, apiDump = pcall(HttpService.JSONDecode, HttpService, response :: string)
+	if not decodeSuccess then
+		warn("Failed to decode api dump:", apiDump)
+		return nil
+	end
+
+	cacheDump(apiDump)
+	return cachedDump
+end
+
+local function isValidProperty(member: Member): boolean
+	if member.MemberType ~= "Property" then return false end
+	if member.Security.Write ~= "None" then return false end
+
+	local tags = member.Tags
+	if tags then
+		for _, tag in tags do
+			if blacklistedTags[tag] then return false end
+		end
+	end
+
+	return true
+end
+
+local function computeProperties(className: string): { string }?
+	local classIndex = classIndexMap[className]
+	if not classIndex then return nil end
+
+	local class = (cachedDump :: ApiDump).Classes[classIndex]
+	local properties = {}
+
+	for _, member in class.Members do
+		if isValidProperty(member) then
+			table.insert(properties, member.Name)
+		end
+	end
+
+	if class.Superclass ~= "<<<ROOT>>>" then
+		local superProperties = computeProperties(class.Superclass)
+		if superProperties then
+			for _, property in superProperties do
+				table.insert(properties, property)
+			end
+		end
+	end
+
+	return properties
+end
+
+function ApiDump.getProperties(className: string): { string }
+	assert(cachedDump, "api dump is not cached use ApiDump.get()")
+
+	local cached = propertyCache[className]
+	if cached then return cached end
+
+	local properties = computeProperties(className)
+	if not properties then
+		warn(`{className} is not in api dump, skipping its properties`)
+		properties = {}
+	end
+
+	propertyCache[className] = properties
+	return properties
+end
+
+return ApiDump
+]]></ProtectedString>
+						<string name="ScriptGuid">{2916C952-82E9-4DC6-8A67-09D37D0DEEE6}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">ApiDump</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+				</Item>
+				<Item class="ModuleScript" referent="RBX4BCF34F21F8649F383173176A1B5312C">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local AssetIdFilter = {}
+
+local getAssetIds = require("./AssetIdFilter/GetAssetIds")
+local changeIds = require("./AssetIdFilter/ChangeIds")
+
+export type FilterOptions = getAssetIds.FilterOptions
+
+function AssetIdFilter.filterInstances(filterOptions: getAssetIds.FilterOptions): { [number]: { Instance } }
+	return getAssetIds(filterOptions)
+end
+
+function AssetIdFilter.getIdArray(filteredIds: { [number]: { Instance } }): { number }
+	local idArray = {}
+	for id, _ in filteredIds do
+		table.insert(idArray, id)
+	end
+	return idArray
+end
+
+function AssetIdFilter.replaceIds(filteredIds: { [number]: { Instance } }, idsToChange: { changeIds.IdPair })
+	changeIds(filteredIds, idsToChange)
+end
+
+return AssetIdFilter
+]]></ProtectedString>
+						<string name="ScriptGuid">{A2C70574-9A13-4A83-BB79-B01EE9322DFE}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">AssetIdFilter</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+				</Item>
+				<Item class="ModuleScript" referent="RBX6ED1A58FF62A4035863052DBBB316F21">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local Connection = {}
+
+local HttpService = game:GetService("HttpService")
+
+local function get(port: number): string
+	return HttpService:GetAsync(`http://localhost:{port}`)
+end
+
+local function post(port: number, path: string, data: string): string
+	return HttpService:PostAsync(`http://localhost:{port}{path}`, data)
+end
+
+local function checkConnectionStatus(self: Connection)
+	local connected, data = pcall(get, self._port)
+	if not connected then
+		if self.onDisconnect then self.onDisconnect() end
+		self:Destroy()
+		return
+	end
+
+	if self.onDataRecieved then self.onDataRecieved(data :: string) end
+	self._thread = task.delay(1, checkConnectionStatus, self)
+end
+
+local function Send(self: Connection, path: string, JSON: string): (boolean, string)
+	local success, response = pcall(post, self._port, path, JSON)
+	return success :: boolean, response :: string
+end
+
+local function Destroy(self: Connection)
+	if self._destroyed then return end
+
+	local thread = self._thread
+	if thread then
+		task.cancel(thread)
+	end
+
+	table.clear(self :: any)
+	self._destroyed = true
+end
+
+export type Connection = {
+	_port: number,
+	_thread: thread?,
+	_destroyed: boolean?,
+
+	onDisconnect: (() -> ())?,
+	onDataRecieved: ((data: string) -> ())?,
+
+	Send: typeof(Send),
+	Destroy: typeof(Destroy),
+}
+
+function Connection.new(port: number): (Connection?, string?)
+	local connected, data = pcall(get :: (number) -> (string), port)
+	if not connected then return nil, nil end
+
+	local self: Connection
+	self = {
+		_port = port,
+		_destroyed = false,
+
+		Send = Send,
+		Destroy = Destroy,
+	} :: Connection
+	self._thread = task.delay(1, checkConnectionStatus, self)
+
+	return self, data ~= "null\n" and (data :: string) or nil
+end
+
+return Connection
+]]></ProtectedString>
+						<string name="ScriptGuid">{43943F86-04FB-4AF1-8D8D-F3CA96066B88}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">Connection</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+				</Item>
+				<Item class="ModuleScript" referent="RBX3E4C5BDF0B0E4E82A28B7823DC5F1367">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local AssetIdFilter = require("./AssetIdFilter")
+
+local pluginSettings: { [string]: { string } } = {
+	StrVals = { "StringValue" },
+	Scripts = { "LuaSourceContainer" },
+	NumVals = { "NumberValue", "IntValue" }
+}
+
+return function(plugin: Plugin, filteredInstances: { Instance }): AssetIdFilter.FilterOptions
+	local instanceArray: { string } = {}
+	for settingName, classNames in pluginSettings do
+		if not plugin:GetSetting(settingName) then continue end
+
+		for _, className in classNames do
+			table.insert(instanceArray, className)
+		end
+	end
+
+	return {
+		WhitelistedInstances = instanceArray,
+		Instances = filteredInstances
+	}
+end
+]]></ProtectedString>
+						<string name="ScriptGuid">{F33BBB43-9B23-4979-AE56-97EC71AAFB5C}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">GetFilterOptions</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+				</Item>
+				<Item class="ModuleScript" referent="RBX9B9A419B158740B59B5B4269D19F1FD3">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local Selection = game:GetService("Selection")
+
+return function(): { Instance }
+	local instances: { Instance } = {}
+	local seen: { [Instance]: boolean } = {}
+
+	local function add(instance: Instance)
+		if seen[instance] then return end
+		seen[instance] = true
+		table.insert(instances, instance)
+	end
+
+	for _, selected in Selection:Get() do
+		add(selected)
+		for _, descendant in selected:GetDescendants() do
+			add(descendant)
+		end
+	end
+
+	return instances
+end
+]]></ProtectedString>
+						<string name="ScriptGuid">{22E47EBE-943D-40CC-9BDD-C7CA84C3E254}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">GetSelectedInstances</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+				</Item>
+				<Item class="ModuleScript" referent="RBX2DA72D156089447E81D1AB01790DCC15">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local PlaceList = {}
+
+local getter: (() -> { number }) = function()
+	return {}
+end
+
+function PlaceList.setGetter(fn: () -> { number })
+	getter = fn
+end
+
+function PlaceList.get(): { number }
+	return getter()
+end
+
+return PlaceList
+]]></ProtectedString>
+						<string name="ScriptGuid">{682805CA-3E27-423D-AD35-218C9FCA81F7}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">PlaceList</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+				</Item>
+				<Item class="ModuleScript" referent="RBX955FD13CD467450F9D37E64A211B6AB6">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local MAX_BACKOFF_SECONDS = 5
+
+return function<A..., R...>(tries: number, func: (A...) -> (R...), ...: A...): (boolean, R...)
+	local result: { any }
+
+	for i = 1, tries do
+		result = { pcall(func, ...) }
+		local success = result[1]
+		if success then break end
+
+		if i < tries then
+			task.wait(math.min(0.5 * i, MAX_BACKOFF_SECONDS))
+		end
+	end
+
+	return result[1], table.unpack(result, 2)
+end
+]]></ProtectedString>
+						<string name="ScriptGuid">{E0DEA032-F971-4C2F-B99A-DB0E892344C0}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">Retry</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+				</Item>
+				<Item class="ModuleScript" referent="RBXF087B9E6D17145E593B768F28473B3FF">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local AssetIdFilter = require("./AssetIdFilter")
+local Connection = require("./Connection")
+local retry = require("./Retry")
+local StatusCodes = require("./StatusCodes")
+local UiLibrary = require("../UiLibrary")
+
+local MarketplaceService = game:GetService("MarketplaceService")
+local ScriptEditorService = game:GetService("ScriptEditorService")
+local HttpService = game:GetService("HttpService")
+
+local currentVersion = script.Parent.Parent.Parent.Version.Value
+local busy = false
+
+type ProductInfo = {
+	AssetTypeId: number,
+	TargetId: number,
+	IsNew: boolean,
+	Updated: string,
+	AssetId: number,
+	ProductId: number,
+	MinimumMembershipLevel: number,
+	Created: string,
+	Creator: {
+		Name: string,
+		CreatorTargetId: number,
+		Id: number,
+		HasVerifiedBadge: boolean,
+		CreatorType: string
+	},
+	IsLimited: boolean,
+	ContentRatingTypeId: number,
+	Sales: number,
+	IsPublicDomain: boolean,
+	Name: string,
+	IsForSale: boolean,
+	Description: string,
+	IconImageAssetId: number,
+	IsLimitedUnique: boolean
+}
+
+type Request = {
+	placeId: number,
+	creatorId: number,
+	ids: { number },
+	defaultPlaceIds: { number },
+	pluginVersion: string,
+	assetType: string,
+	exportJson: boolean,
+	isGroup: boolean
+}
+
+local function scriptInjectionEnabled(): boolean
+	local testScript = Instance.new("Script")
+	local success = pcall(ScriptEditorService.UpdateSourceAsync, ScriptEditorService, testScript, function()
+		return ""
+	end)
+
+	testScript:Destroy()
+	return success
+end
+
+local function getGameInfo(): (boolean, number, number)
+	local creatorId, placeId = game.CreatorId, game.PlaceId
+
+	if placeId == 0 then
+		return false, creatorId, placeId
+	end
+
+	if creatorId ~= 0 then
+		local isGroup = game.CreatorType == Enum.CreatorType.Group
+		return isGroup, creatorId, placeId
+	end
+
+	local success, result = retry(3, MarketplaceService.GetProductInfo, MarketplaceService, placeId)
+	if not success then
+		return false, creatorId, placeId
+	end
+
+	local creatorInfo = (result :: ProductInfo).Creator
+	local isGroup = creatorInfo.CreatorType == "Group"
+	return isGroup, creatorInfo.CreatorTargetId, placeId
+end
+
+return function(plugin: Plugin, ui: UiLibrary.Ui, filterOptions: AssetIdFilter.FilterOptions, assetType: "Animation" | "Sound" | "Mesh", placeArray: { number }?)
+	if busy then
+		ui:Notify("Notification", "Plugin is busy.")
+		return
+	end
+	busy = true
+
+	if not scriptInjectionEnabled() then
+		ui:Notify("Notification", "Plugin needs script injection permission.")
+		busy = false
+		return
+	end
+
+	local isGroup, creatorId, placeId = getGameInfo()
+	if placeId == 0 then
+		ui:Notify("Notification", "Game needs to be published. Restart place after publishing.")
+		busy = false
+		return
+	elseif creatorId == 0 then
+		ui:Notify("Notification", "Failed to get place info. Try again or restart the place.")
+		busy = false
+		return
+	end
+
+	local filteredIds = AssetIdFilter.filterInstances(filterOptions)
+	if next(filteredIds) == nil then
+		ui:Notify("Notification", "No ids found.")
+		busy = false
+		return
+	end
+
+	local connection, response = Connection.new(plugin:GetSetting("Port"))
+	if not connection then
+		ui:Notify("Notification", "Unable to connect to localhost. Did you start the executable?")
+		busy = false
+		return
+	end
+
+	local function onDataRecieved(data: string)
+		local success, result = pcall(HttpService.JSONDecode, HttpService, data)
+		if not success then
+			if data ~= "done" then return end
+
+			ui:Notify("Notification", "Finished reuploading all ids.")
+			busy = false
+			connection:Destroy()
+			return
+		end
+
+		if #(result :: any) == 0 then return end
+		AssetIdFilter.replaceIds(filteredIds, result :: any)
+		warn(`Replaced {#(result :: any)} ids`)
+	end
+
+	connection.onDataRecieved = onDataRecieved
+	connection.onDisconnect = function()
+		ui:Notify("Notification", "Disconnected from localhost. (Try reconnecting)")
+		busy = false
+	end
+
+	local idArray = AssetIdFilter.getIdArray(filteredIds)
+	local request: Request = {
+		pluginVersion = currentVersion,
+		creatorId = creatorId,
+		isGroup = isGroup,
+		assetType = assetType,
+		ids = idArray,
+		placeId = placeId,
+		defaultPlaceIds = placeArray or {},
+		exportJson = plugin:GetSetting("ExportJSON")
+	}
+
+	warn(`Sending {#idArray} {assetType} id(s) to localhost:`, idArray)
+
+	local success, statusCode = connection:Send("/reupload", HttpService:JSONEncode(request))
+	if not success then
+		local message: string = (StatusCodes :: any)[statusCode] or ("Unable to send data to localhost.\n" .. statusCode)
+		ui:Notify("Notification", message)
+
+		busy = false
+		connection:Destroy()
+		return
+	end
+
+	ui:Notify("Notification", `Sent {#idArray} ids to localhost.`)
+
+	if response then
+		onDataRecieved(response)
+	end
+end
+]]></ProtectedString>
+						<string name="ScriptGuid">{FF3BFB9E-ADFC-40BF-A666-8415D2DC8CC8}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">ReuploadIds</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+				</Item>
+				<Item class="ModuleScript" referent="RBXE785DAC1462040C0B8981354F883F492">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[return {
+	["HTTP 401 (Unauthorized)"] = "Supporter only.",
+	["HTTP 409 (Conflict)"] = "Incompatible versions. Update your plugin or executable.",
+	["HTTP 500 (Internal Server Error)"] = "Server Error.",
+	["HTTP 503 (Service Unavailable)"] = "Server is busy."
+}
+]]></ProtectedString>
+						<string name="ScriptGuid">{E9354DEA-B7FA-468E-AA66-CE30B9348B7C}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">StatusCodes</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+				</Item>
+				<Item class="ModuleScript" referent="RBX349D6D1E646442C3A57AB35F42B46821">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local WaitGroup = {}
+
+local function Add(self: WaitGroup, f: (any) -> ())
+	self._threads += 1
+	task.spawn(function()
+		f()
+		self._threads -= 1
+
+		local waitThread = self._waitThread
+		if self._threads == 0 and waitThread then
+			self._waitThread = nil
+			coroutine.resume(waitThread)
+		end
+	end)
+end
+
+local function Wait(self: WaitGroup)
+	if self._threads == 0 then return end
+	assert(not self._waitThread, "WaitGroup:Wait() already in progress")
+
+	self._waitThread = coroutine.running()
+	coroutine.yield()
+end
+
+export type WaitGroup = {
+	_threads: number,
+	_waitThread: thread?,
+
+	Add: typeof(Add),
+	Wait: typeof(Wait),
+}
+
+function WaitGroup.new(): WaitGroup
+	return {
+		_threads = 0,
+
+		Add = Add,
+		Wait = Wait,
+	}
+end
+
+return WaitGroup
+]]></ProtectedString>
+						<string name="ScriptGuid">{5B0A0545-8BD0-40B1-BC30-8207FED9751C}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">WaitGroup</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+				</Item>
+				<Item class="Folder" referent="RBXC4A06CFCD0AF41A99CC4CCC13ABD3EB5">
+					<Properties>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">Tabs</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+					<Item class="ModuleScript" referent="RBX9A1D9D45BEE94110AA3A80550163D375">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local getFilterOptions = require("../GetFilterOptions")
+local reuploadIds = require("../ReuploadIds")
+local UiLibrary = require("../../UiLibrary")
+local PlaceList = require("../PlaceList")
+local getSelectedInstances = require("../GetSelectedInstances")
+
+return function(ui: UiLibrary.Ui, plugin: Plugin)
+	local tab = ui:CreateTab("Animation")
+
+	tab:CreateButton("Reupload", function()
+		local filter = getFilterOptions(plugin, game:GetDescendants())
+		table.insert(filter.WhitelistedInstances, "Animation")
+		reuploadIds(plugin, ui, filter, "Animation", PlaceList.get())
+	end)
+
+	tab:CreateButton("Reupload Selected", function()
+		local filter = {
+			WhitelistedInstances = { "Animation", "StringValue", "NumberValue", "IntValue", "LuaSourceContainer" },
+			Instances = getSelectedInstances()
+		}
+
+		reuploadIds(plugin, ui, filter, "Animation", PlaceList.get())
+	end)
+end
+]]></ProtectedString>
+							<string name="ScriptGuid">{01F8A84C-9C0F-4580-8024-A4D7FFDDA61D}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Animation</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBXB58F1F8BAEE84DB0A2869A9B7F1B8106">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local UiLibrary = require("../../UiLibrary")
+local PlaceList = require("../PlaceList")
+
+local MarketplaceService = game:GetService("MarketplaceService")
+
+return function(ui: UiLibrary.Ui, plugin: Plugin)
+	local tab = ui:CreateTab("Filter")
+	local placeList
+
+	PlaceList.setGetter(function(): { number }
+		local placesListValues = placeList:Get()
+		local list = table.create(#placesListValues)
+		for _, value in placesListValues do
+			table.insert(list, tonumber(value))
+		end
+		return list :: { number }
+	end)
+
+	local split1 = tab:CreateSplit()
+	split1:CreateToggle("Search string values", function(state)
+		plugin:SetSetting("StrVals", state)
+	end, plugin:GetSetting("StrVals"))
+	split1:CreateToggle("Search scripts", function(state)
+		plugin:SetSetting("Scripts", state)
+	end, plugin:GetSetting("Scripts"))
+
+	local split2 = tab:CreateSplit()
+	split2:CreateToggle("Search int/number values", function(state)
+		plugin:SetSetting("NumVals", state)
+	end, plugin:GetSetting("NumVals"))
+
+	placeList = tab:CreateList()
+
+	local placeInput = placeList:AddInput("Place Id", function(input)
+		local placeId = tonumber(input)
+		local success, productInfo = pcall(MarketplaceService.GetProductInfo, MarketplaceService, placeId)
+
+		if not success then
+			ui:Notify("Notification", "Error getting product info.")
+			return
+		end
+
+		local assetTypeId = (productInfo :: any).AssetTypeId
+		if assetTypeId ~= 9 then
+			ui:Notify("Notification", "Invalid place id.")
+			return
+		end
+
+		local stringPlaceId = tostring(placeId)
+		if placeList.elements[stringPlaceId] then
+			ui:Notify("Notification", "Place id is in list.")
+			return
+		end
+
+		local element = placeList:CreateElement(stringPlaceId)
+			:AddDestroyButton()
+
+		element.instance.TextLabel.Text = `({placeId}) {(productInfo :: any).Name}`
+	end)
+	placeInput:AddTip(ui:CreateTip(
+		"Reuploading needs a place id. Public games under the creator are found automatically."
+		))
+
+	local textBox = placeInput.instance.TextBox
+	textBox:GetPropertyChangedSignal("Text"):Connect(function()
+		textBox.Text = string.gsub(textBox.Text, "%D", "")
+	end)
+end
+]]></ProtectedString>
+							<string name="ScriptGuid">{3146DD8A-C59D-4513-ACAB-6F7CF5836BA6}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Filter</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBX3DD43AF1723849D3BAD500CE808EEA82">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local getFilterOptions = require("../GetFilterOptions")
+local reuploadIds = require("../ReuploadIds")
+local UiLibrary = require("../../UiLibrary")
+local ApiDump = require("../ApiDump")
+local PlaceList = require("../PlaceList")
+local getSelectedInstances = require("../GetSelectedInstances")
+
+local meshSettings: { [string]: string } = {
+	["MeshParts"] = "MeshPart",
+	["SpecialMeshes"] = "SpecialMesh",
+	["CharacterMeshes"] = "CharacterMesh"
+}
+
+return function(ui: UiLibrary.Ui, plugin: Plugin)
+	local tab = ui:CreateTab("Mesh")
+
+	if not ApiDump.get() then
+		local thread = coroutine.running()
+		local button; button = tab:CreateButton("Failed to get api dump: retry", function()
+			if not ApiDump.get() then return end
+			(button :: any):Destroy()
+			coroutine.resume(thread)
+		end)
+		coroutine.yield(thread)
+	end
+
+	local split = tab:CreateSplit()
+	split:CreateToggle("Search mesh parts", function(state)
+		plugin:SetSetting("MeshParts", state)
+	end, plugin:GetSetting("MeshParts"))
+	split:CreateToggle("Search special meshes", function(state)
+		plugin:SetSetting("SpecialMeshes", state)
+	end, plugin:GetSetting("SpecialMeshes"))
+
+	local split2 = tab:CreateSplit()
+	split2:CreateToggle("Search character meshes", function(state)
+		plugin:SetSetting("CharacterMeshes", state)
+	end, plugin:GetSetting("CharacterMeshes"))
+
+	tab:CreateButton("Reupload", function()
+		local filter = getFilterOptions(plugin, game:GetDescendants())
+		for settingName, className in meshSettings do
+			if not plugin:GetSetting(settingName) then continue end
+			table.insert(filter.WhitelistedInstances, className)
+		end
+
+		reuploadIds(plugin, ui, filter, "Mesh", PlaceList.get())
+	end)
+
+	tab:CreateButton("Reupload Selected", function()
+		local filter = {
+			WhitelistedInstances = {
+				"MeshPart", "SpecialMesh", "CharacterMesh",
+				"StringValue", "NumberValue", "IntValue",
+				"LuaSourceContainer",
+			},
+			Instances = getSelectedInstances()
+		}
+
+		reuploadIds(plugin, ui, filter, "Mesh", PlaceList.get())
+	end)
+end
+]]></ProtectedString>
+							<string name="ScriptGuid">{01BCEE32-BF3A-4A6C-8C34-AB5E4F70262F}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Mesh</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBXDE2EAEF2587A4EF487011776F679FE6B">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local AssetIdFilter = require("../AssetIdFilter")
+local getFilterOptions = require("../GetFilterOptions")
+local UiLibrary = require("../../UiLibrary")
+local ApiDump = require("../ApiDump")
+
+local HttpService = game:GetService("HttpService")
+local StudioService = game:GetService("StudioService")
+
+return function(ui: UiLibrary.Ui, plugin: Plugin)
+    local tab = ui:CreateTab("Replace")
+
+    local replaceButton = tab:CreateButton("Replace ids", function()
+        local file: File? = StudioService:PromptImportFile({"json"} :: any) :: File
+        if not file then return end
+
+        local fileContents = file:GetBinaryContents()
+
+        local success, idsToReplace = pcall(HttpService.JSONDecode, HttpService, fileContents)
+        if not success then
+            ui:Notify("Notification", "Can't parse JSON")
+            return
+        end
+
+        for i, idInfo in idsToReplace :: any do
+            if type(idInfo) ~= "table" then
+                ui:Notify("Notification", `Invalid index: {i}`)
+                return
+            end
+
+            local oldId = idInfo["oldId"]
+            local newId = idInfo["newId"]
+
+            local isOldIdValid = oldId and type(oldId) == "number"
+            if not isOldIdValid then
+                ui:Notify("Notification", `Invalid type at {i}[oldId]`)
+                return
+            end
+
+            local isNewIdValid = newId and type(newId) == "number"
+            if not isNewIdValid then
+                ui:Notify("Notification", `Invalid type at {i}[newId]`)
+                return
+            end
+        end
+
+        local filterOptions = getFilterOptions(plugin, game:GetDescendants())
+        local instancesArray = filterOptions.WhitelistedInstances
+
+        local isApiDumpCached = ApiDump.isCached()
+        if not isApiDumpCached then
+            warn("Api dump not cached, skipping meshes")
+        end
+
+        local classNames = isApiDumpCached and {"Animation", "Sound", "MeshPart", "CharacterMesh", "SpecialMesh"} or {"Animation", "Sound"}
+        for _, className in classNames do
+            table.insert(instancesArray, className)
+        end
+        
+        local filteredIds = AssetIdFilter.filterInstances(filterOptions)
+        AssetIdFilter.replaceIds(filteredIds, idsToReplace :: any)
+
+        warn("Finished replacing Ids")
+    end)
+    replaceButton.instance.LayoutOrder = 2
+end
+]]></ProtectedString>
+							<string name="ScriptGuid">{0B0F74D2-5D44-49B8-A7FA-CDEA18A482BE}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Replace</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBXB014D1DB578B4456A34BCE6C6958FCFD">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local UiLibrary = require("../../UiLibrary")
+
+local StudioService = game:GetService("StudioService")
+local HttpService = game:GetService("HttpService")
+
+return function(ui: UiLibrary.Ui, plugin: Plugin)
+    local tab = ui:CreateTab("Settings")
+
+    local split = tab:CreateSplit()
+    local portInput; portInput = split:CreateInput("Port: " .. plugin:GetSetting("Port"), function(input)
+        local newPort = tonumber(input)
+        if not newPort then return end
+
+        if newPort < 1024 or newPort > 49151 then
+            ui:Notify("Notification", "Port has to be between 1024-49151.")
+            return
+        end
+
+        plugin:SetSetting("Port", newPort)
+        portInput.instance.TextBox.PlaceholderText = "Port: " .. newPort
+    end)
+    split:CreateToggle("Export json when done", function(state)
+        plugin:SetSetting("ExportJSON", state)
+    end, plugin:GetSetting("ExportJSON"))
+
+    local themeList
+
+    local function setThemeButton(oldTheme: string, newTheme: string)
+        local theme = ui.theme.get()
+
+        local oldElement = themeList.elements[oldTheme]
+        oldElement.instance.BackgroundColor3 = theme.UnselectedColor
+        oldElement.selected = false
+
+        local newElement = themeList.elements[newTheme]
+        newElement.instance.BackgroundColor3 = theme.SelectedColor
+        newElement.selected = true
+    end
+
+    local function createThemeButton(themeId: string, themeName: string)
+        local element = themeList:CreateElement(themeId)
+            :OnClicked(function()
+                local theme = ui.theme.get()
+                if theme.Id == themeId then return end
+
+                local oldThemeId = theme.Id
+
+                ui.theme.set(themeId)
+                ui:UpdateTheme()
+
+                setThemeButton(oldThemeId, themeId)
+            end)
+            :AddDestroyButton(function()
+                local theme = ui.theme.get()
+                if theme.Id == themeId then 
+                    ui.theme.set("Studio")
+                    ui:UpdateTheme()
+                    setThemeButton(themeId, "Studio")
+                end
+
+                ui.theme.remove(themeId)
+            end)
+        
+        element.instance.TextLabel.Text = themeName
+    end
+
+    tab:CreateButton("Import theme", function()
+        local file: File = StudioService:PromptImportFile({"json"} :: any) :: File
+        if not file then return end
+
+        local success, rawTheme = pcall(HttpService.JSONDecode, HttpService, file:GetBinaryContents())
+        if not success then
+            ui:Notify("Notification", "Error parsing theme. Is it a valid JSON?")
+            return
+        end
+
+        local result
+        success, result = pcall(ui.theme.add, rawTheme)
+        if not success then
+            local splitMessage = string.split(result :: string, ": ")
+            ui:Notify("Notification", `Failed to import theme: {splitMessage[#splitMessage]}`)
+            return
+        end
+        
+        createThemeButton(result :: string, (rawTheme :: any).Name :: string)
+    end)
+
+    themeList = tab:CreateList()
+
+    themeList:CreateElement("Studio")
+        :OnClicked(function()
+            local theme = ui.theme.get()
+            if theme.Id == "Studio" then return end
+
+            local oldThemeId = theme.Id
+
+            ui.theme.set("Studio")
+            ui:UpdateTheme()
+
+            setThemeButton(oldThemeId, "Studio")
+        end)
+
+    for id, theme in ui.theme.getThemes() do
+        local name: string = theme.Name
+        if name == "Studio" then continue end
+        createThemeButton(id, name)
+    end
+
+    local currentTheme = ui.theme.get()
+    local element = themeList.elements[currentTheme.Id]
+    element.instance.BackgroundColor3 = currentTheme.SelectedColor
+    element.selected = true
+end
+]]></ProtectedString>
+							<string name="ScriptGuid">{1A0AE0FA-AD27-4BA9-BFE8-D303B4A7F621}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Settings</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBX1890BC594B8F444BA493DFFBC50C60E8">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local getFilterOptions = require("../GetFilterOptions")
+local reuploadIds = require("../ReuploadIds")
+local UiLibrary = require("../../UiLibrary")
+local PlaceList = require("../PlaceList")
+local getSelectedInstances = require("../GetSelectedInstances")
+
+return function(ui: UiLibrary.Ui, plugin: Plugin)
+	local tab = ui:CreateTab("Sound")
+
+	tab:CreateButton("Reupload", function()
+		local filter = getFilterOptions(plugin, game:GetDescendants())
+		table.insert(filter.WhitelistedInstances, "Sound")
+
+		reuploadIds(plugin, ui, filter, "Sound", PlaceList.get())
+	end)
+
+	tab:CreateButton("Reupload Selected", function()
+		local filter = {
+			WhitelistedInstances = { "Sound", "StringValue", "NumberValue", "IntValue", "LuaSourceContainer" },
+			Instances = getSelectedInstances()
+		}
+
+		reuploadIds(plugin, ui, filter, "Sound", PlaceList.get())
+	end)
+end
+]]></ProtectedString>
+							<string name="ScriptGuid">{87E07718-16F8-4A95-BC29-72D2A7B72CD2}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Sound</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+				</Item>
+			</Item>
+			<Item class="ModuleScript" referent="RBX3C367ABEC46B4596BC76424CC8964CD0">
+				<Properties>
+					<Content name="LinkedSource"><null></null></Content>
+					<ProtectedString name="Source"><![CDATA[--!strict
+local UiLibrary = {}
+
+local Tab = require("./UiLibrary/Tab")
+local Theme = require("./UiLibrary/Theme")
+local Tip = require("./UiLibrary/Tip")
+
+local asset = script.Assets.MainFrame
+
+type ThemeManager = typeof(Theme)
+
+local function selectTab(self: Ui, tabIndex: number)
+	if self._currentTabIndex ~= 0 then
+		local tabToUnselect = self._tabs[self._currentTabIndex]
+		tabToUnselect.button:ColorUnselected()
+		tabToUnselect.instance.Visible = false
+	end
+
+	local tabToSelect = self._tabs[tabIndex]
+	tabToSelect.button:ColorSelected()
+	tabToSelect.instance.Visible = true
+
+	self._currentTabIndex = tabIndex
+end
+
+local function CreateTab(self: Ui, name: string): Tab.Tab
+	local tabIndex = #self._tabs + 1
+	local tab = Tab.new(self.instance :: any, function()
+		if self._currentTabIndex == tabIndex then return end
+		selectTab(self, tabIndex)
+	end, name)
+	table.insert(self._tabs, tab)
+
+	local topbar = self.instance.Topbar
+	local padding = topbar.Frame.UIPadding
+	local gridLayout = topbar.Frame.UIGridLayout
+	local tabCount = #topbar.Frame:GetChildren() - 2
+	gridLayout.CellSize = UDim2.new(1 / tabCount, tabCount > 1 and -2 or 0, 1, 0)
+
+	local isEvenTabs = tabCount % 2
+	padding.PaddingRight = UDim.new(0, (2 + isEvenTabs) + math.max(0, tabCount - 3 - isEvenTabs))
+
+	if self._currentTabIndex == 0 then
+		selectTab(self, tabIndex)
+	end
+	return tab
+end
+
+local function CreateTip(self: Ui, text: string): Tip.Tip
+	return Tip.new(self.instance.Tip :: any, text)
+end
+
+local function Notify(self: Ui, title: string, description: string)
+	local notification = self.instance.Notification
+
+	local mainFrame = notification.Main.Frame.Frame
+	mainFrame.Description.Text = description
+	mainFrame.Title.Text = title
+
+	notification.Visible = true
+end
+
+local function UpdateTheme(self: Ui)
+	local theme = Theme.get()
+	
+	local uiFrame = self.instance
+	uiFrame.BackgroundColor3 = theme.BackgroundColor
+	uiFrame.Image = theme.BackgroundImage
+
+	local main = uiFrame.Main
+	main.BackgroundColor3 = theme.BorderColor
+	main.Frame.Image = theme.ForegroundImage
+	main.Frame.BackgroundColor3 = theme.ForegroundColor
+
+	local topBar = uiFrame.Topbar
+	topBar.BackgroundColor3 = theme.BorderColor
+	topBar.Frame.BackgroundColor3 = theme.ForegroundColor
+
+	local notification = uiFrame.Notification
+	notification.Image = theme.NotificationBackgroundImage
+	notification.Main.Transparency = theme.NotificationTransparency
+	notification.Main.BackgroundColor3 = theme.BorderColor
+
+	local notificationBorder = notification.Main.Frame
+	notificationBorder.BackgroundColor3 = theme.BorderColor
+
+	local notificationMainFrame = notificationBorder.Frame
+	Theme.updateText(notificationMainFrame.Close, true)
+	Theme.updateText(notificationMainFrame.Description, true)
+	Theme.updateText(notificationMainFrame.Title, true)
+	notificationMainFrame.Title.TextSize += 10
+	notificationMainFrame.Image = theme.NotificationImage
+	notificationMainFrame.BackgroundColor3 = theme.ForegroundColor
+	notificationMainFrame.Transparency = theme.NotificationTransparency
+
+	local tipbar = uiFrame.Tip
+	tipbar.BackgroundColor3 = theme.BorderColor
+	tipbar.Frame.BackgroundColor3 = theme.ForegroundColor
+	Theme.updateText(tipbar.Frame.TipText)
+
+	for _, tab in self._tabs do
+		tab:UpdateTheme()
+	end
+
+	if self._currentTabIndex ~= 0 then
+		self._tabs[self._currentTabIndex].button:ColorSelected() 
+	end
+end
+
+local function Destroy(self: Ui)
+	for _, tab in self._tabs do
+		tab:Destroy()
+	end
+
+	self._studioThemeChanged:Disconnect()
+	self._notificationClosed:Disconnect()
+
+	self.instance:Destroy()
+
+	table.clear(self :: any)
+end
+
+export type Ui = {
+	_currentTabIndex: number,
+	_notificationClosed: RBXScriptConnection,
+	_studioThemeChanged: RBXScriptConnection,
+	_tabs: { Tab.Tab },
+
+	theme: ThemeManager,
+	instance: typeof(asset),
+
+	CreateTab: typeof(CreateTab),
+	CreateTip: typeof(CreateTip),
+	Notify: typeof(Notify),
+	UpdateTheme: typeof(UpdateTheme),
+	Destroy: typeof(Destroy),
+}
+
+function UiLibrary.new(parent: Instance, plugin: Plugin): Ui
+	local instance = asset:Clone()
+	local notificationFrame = instance.Notification
+
+	Theme.init(plugin)
+
+	local self: Ui; self = {
+		_currentTabIndex = 0,
+		_notificationClosed = notificationFrame.Main.Frame.Frame.Close.MouseButton1Down:Connect(function()
+			notificationFrame.Visible = false
+		end),
+		_studioThemeChanged = settings().Studio.ThemeChanged:Connect(function()
+			Theme.set(Theme.get().Id)
+			self:UpdateTheme()
+		end),
+		_tabs = {},
+
+		theme = Theme,
+		instance = instance,
+
+		CreateTab = CreateTab,
+		CreateTip = CreateTip,
+		Notify = Notify,
+		UpdateTheme = UpdateTheme,
+		Destroy = Destroy,
+	}
+
+	self:UpdateTheme()
+	instance.Parent = parent
+
+	return self
+end
+
+return UiLibrary
+]]></ProtectedString>
+					<string name="ScriptGuid">{865F5DD2-4F62-4DBA-B387-BA1D56CDE703}</string>
+					<BinaryString name="AttributesSerialize"></BinaryString>
+					<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+					<bool name="DefinesCapabilities">false</bool>
+					<string name="Name">UiLibrary</string>
+					<int64 name="SourceAssetId">-1</int64>
+					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+				</Properties>
+				<Item class="ModuleScript" referent="RBXB1FF445818C547DEB62B07740101B312">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local Tab = {}
+
+local Button = require("./Tab/Button")
+local Label = require("./Tab/Label")
+local List = require("./Tab/List")
+local Split = require("./Tab/Split")
+local Toggle = require("./Tab/Toggle")
+
+local assets = script.Parent.Assets
+local asset = assets.Tab
+local mainUiFrame = assets.MainFrame
+
+local function CreateButton(self: Tab, text: string, callback: () -> ()): Button.Button
+	local button = Button.new(self.instance, text, callback)
+	table.insert(self._elements, button)
+	return button
+end
+
+local function CreateToggle(self: Tab, text: string, callback: (state: boolean) -> (), defaultState: boolean?): Toggle.Toggle
+	local toggle = Toggle.new(self.instance, text, callback, defaultState)
+	table.insert(self._elements, toggle)
+	return toggle
+end
+
+local function CreateSplit(self: Tab): Split.Split
+	local split = Split.new(self.instance)
+	table.insert(self._elements, split)
+	return split
+end
+
+local function CreateList(self: Tab): List.List
+	local list = List.new(self.instance :: any)
+	table.insert(self._elements, list)
+	return list
+end
+
+local function CreateLabel(self: Tab, text: string): Label.Label
+	local label = Label.new(self.instance :: any, text)
+	table.insert(self._elements, label)
+	return label
+end
+
+local function UpdateTheme(self: Tab)
+	self.button:UpdateTheme()
+
+	for _, element in self._elements do 
+		element:UpdateTheme() 
+	end
+end
+
+local function Destroy(self: Tab)
+	for _, element in self._elements do 
+		element:Destroy() 
+	end
+
+	table.clear(self :: any)
+end
+
+export type Tab = {
+	_elements: { any },
+
+	button: Button.Button,
+	instance: typeof(asset),
+
+	CreateButton: typeof(CreateButton),
+	CreateToggle: typeof(CreateToggle),
+	CreateSplit: typeof(CreateSplit),
+	CreateList: typeof(CreateList),
+	CreateLabel: typeof(CreateLabel),
+	UpdateTheme: typeof(UpdateTheme),
+	Destroy: typeof(Destroy),
+}
+
+function Tab.new(uiFrame: typeof(mainUiFrame), clickedCallback: () -> (), name: string): Tab
+    local instance = asset:Clone()
+	local self: Tab = {
+        _elements = {},
+        
+		button = Button.new(uiFrame.Topbar.Frame, name, clickedCallback, false),
+		instance = instance,
+
+		CreateButton = CreateButton,
+		CreateToggle = CreateToggle,
+		CreateSplit = CreateSplit,
+		CreateList = CreateList,
+		CreateLabel = CreateLabel,
+		UpdateTheme = UpdateTheme,
+		Destroy = Destroy,
+	}
+
+	self:UpdateTheme()
+	instance.Parent =  uiFrame.Main.Tabs
+
+	return self
+end
+
+return Tab
+]]></ProtectedString>
+						<string name="ScriptGuid">{B8882CF9-AADF-4BCB-8E45-5A6234550A26}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">Tab</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+					<Item class="ModuleScript" referent="RBX03FCB8C5C4514B45A1FCCE2EE36938A4">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local Button = {}
+
+local Theme = require("../Theme")
+
+local asset = script.Parent.Parent.Assets.Button
+
+local function ColorSelected(self: Button)
+	local theme = Theme.get()
+	local instance = self.instance
+	instance.BackgroundColor3 = theme.SelectedColor
+end
+
+local function ColorUnselected(self: Button)
+	local theme = Theme.get()
+	local instance = self.instance
+	instance.BackgroundColor3 = theme.UnselectedColor
+end
+
+local function UpdateTheme(self: Button)
+    Theme.updateText(self.instance, true)
+
+    local theme = Theme.get()
+    self.instance.BackgroundColor3 = theme.UnselectedColor
+end
+
+local function Destroy(self: Button)
+    self.instance:Destroy()
+    
+	table.clear(self :: { any })
+end
+
+export type Button = {
+	instance: typeof(asset),
+
+	ColorSelected: typeof(ColorSelected),
+	ColorUnselected: typeof(ColorUnselected),
+    UpdateTheme: typeof(UpdateTheme),
+	Destroy: typeof(Destroy),
+}
+
+function Button.new(parent: GuiObject, text: string, callback: () -> (), autoColor: boolean?): Button
+    local instance = asset:Clone()
+    instance.Text = text
+
+	local self: Button = {
+		instance = instance,
+
+		ColorSelected = ColorSelected,
+		ColorUnselected = ColorUnselected,
+        UpdateTheme = UpdateTheme,
+		Destroy = Destroy,
+	}
+
+	if autoColor == nil then
+		autoColor = true
+	end
+
+	instance.MouseButton1Down:Connect(function()
+		if autoColor then self:ColorSelected() end
+		callback()
+	end)
+
+	if autoColor then
+		local function colorUnselected()
+			self:ColorUnselected()
+		end
+
+		instance.MouseButton1Up:Connect(colorUnselected)
+		instance.MouseLeave:Connect(colorUnselected)
+	end
+
+    self:UpdateTheme()
+    instance.Parent = parent
+
+	return self
+end
+
+return Button
+]]></ProtectedString>
+							<string name="ScriptGuid">{C8923DB3-E6BA-40E0-AA93-D2194793BD13}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Button</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBX09918F81A9B44E04A7632D0D8C5115BC">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local Input = {}
+
+local Theme = require("../Theme")
+local Tip = require("../Tip")
+
+local asset = script.Parent.Parent.Assets.Input
+
+local function AddTip(self: Input, tip: Tip.Tip)
+    local textBox = self.instance.TextBox
+    textBox.Position = UDim2.new(0, 25, 0.5, 0)
+    textBox.Size = UDim2.new(1, -45, 1, -2)
+
+    local tipFrame = tip.instance
+    tipFrame.Position = UDim2.new(0, 5, 0.5, 0)
+    tipFrame.Parent = self.instance
+
+    self._tip = tip
+end
+
+local function UpdateTheme(self: Input)
+    local theme = Theme.get()
+
+    local instance = self.instance
+    instance.BackgroundColor3 = theme.UnselectedColor
+    instance.BorderColor3 = theme.BorderColor
+
+    local button = instance.ImageButton
+    Theme.updateFrame(button)
+    button.BackgroundColor3 = theme.UnselectedColor
+    button.Image = theme.InputImage
+    button.ImageColor3 = theme.InputColor
+
+    Theme.updateText(instance.TextBox, true)
+
+    if self._tip then
+        self._tip:UpdateTheme()
+    end
+end
+
+local function Destroy(self: Input)
+    if self._tip then self._tip:Destroy() end
+    self.instance:Destroy()
+
+    table.clear(self :: any)
+end
+
+export type Input = {
+    _tip: Tip.Tip,
+
+    instance: typeof(asset),
+
+    AddTip: typeof(AddTip),
+    UpdateTheme: typeof(UpdateTheme),
+    Destroy: typeof(Destroy),
+}
+
+function Input.new(parent: GuiObject, placeholderText: string, callback: (input: string) -> ()): Input
+    local instance = asset:Clone()
+    local inputBox = instance.TextBox
+    inputBox.PlaceholderText = placeholderText
+
+    local function inputEntered()
+        local text = inputBox.Text
+        if text == "" then return end
+        
+        inputBox.Text = ""
+        callback(text)
+    end
+
+    inputBox.FocusLost:Connect(function(enterPressed)
+        if not enterPressed then return end
+        inputEntered()
+    end)
+
+    local button = instance.ImageButton
+    button.MouseButton1Down:Connect(function()
+		button.BackgroundColor3 = Theme.get().SelectedColor
+		inputEntered()
+	end)
+
+    local function colorUnselected() button.BackgroundColor3 = Theme.get().UnselectedColor end
+    button.MouseButton1Up:Connect(colorUnselected)
+    button.MouseLeave:Connect(colorUnselected)
+
+    local self = {
+        instance = instance,
+
+        AddTip = AddTip,
+        UpdateTheme = UpdateTheme,
+        Destroy = Destroy,
+    } :: Input
+
+    self:UpdateTheme()
+    instance.Parent = parent
+
+    return self
+end
+
+return Input]]></ProtectedString>
+							<string name="ScriptGuid">{0DF42231-D513-447E-A0EC-977D2F0B5772}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Input</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBXDED95B795B4F4E1E990A22E1E7771F1D">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local Label = {}
+
+local Theme = require("../Theme")
+
+local assets = script.Parent.Parent.Assets
+local buttonAsset = assets.Button
+local asset = assets.List
+
+local function ChangeText(self: Label, newText: string)
+    self.instance.Text = newText
+end
+
+local function UpdateTheme(self: Label)
+    Theme.updateText(self.instance, true)
+end
+
+local function Destroy(self: Label)
+    self.instance:Destroy()
+
+    table.clear(self :: any)
+end
+
+export type Label = {
+    instance: typeof(buttonAsset),
+    
+    ChangeText: typeof(ChangeText),
+    UpdateTheme: typeof(UpdateTheme),
+    Destroy: typeof(Destroy),
+}
+
+function Label.new(parent: typeof(asset), text: string): Label
+    local instance = buttonAsset:Clone()
+    instance.Text = text
+
+    local self: Label = {
+        instance = instance,
+
+        ChangeText = ChangeText,
+        UpdateTheme = UpdateTheme,
+        Destroy = Destroy,
+    }
+
+    self:UpdateTheme()
+    instance.Parent = parent
+
+    return self
+end
+
+return Label
+]]></ProtectedString>
+							<string name="ScriptGuid">{AA8F7D97-2C56-40A6-AB44-63CDD8EB1400}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Label</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBXBA8AD32B4FE747CD877B3470F1CD81F2">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local List = {}
+
+local Input = require("./Input")
+local Theme = require(".././Theme")
+local ListElement = require("./List/ListElement")
+
+local assets = script.Parent.Parent.Assets
+local tabAsset = assets.Tab
+local asset = assets.List
+
+local function Get(self: List): { string }
+    local values = {}
+    for i, _ in self.elements do
+        table.insert(values, i)
+    end
+    return values
+end
+
+local function AddInput(self: List, placeholderText: string, callback: (input: string) -> ()): Input.Input
+    local input = Input.new(self.instance :: any, placeholderText, callback)
+
+    local scrollingFrame = self.instance.ScrollingFrame
+    scrollingFrame.Position = UDim2.new(0.5, 0, 0, 23)
+    scrollingFrame.Size = UDim2.new(1, 0, 1, -23)
+
+    self._input = input
+    return input
+end
+
+local function CreateElement(self: List, value: string): ListElement.ListElement
+    local listElement = ListElement.new(
+        self.instance.ScrollingFrame :: any, 
+        function() self.elements[value] = nil end,
+        value
+    )
+
+    self.elements[value] = listElement
+    return listElement
+end
+
+local function RemoveElement(self: List, value: string)
+    if not self.elements[value] then error(`{value} does not exist in list`) end
+    self.elements[value]:Destroy()
+    self.elements[value] = nil
+end
+
+local function UpdateTheme(self: List)
+    local listFrame = self.instance.ScrollingFrame
+    Theme.updateFrame(listFrame)
+
+    for _, element in self.elements do
+        element:UpdateTheme()
+    end
+
+    if self._input then
+        self._input:UpdateTheme()
+    end
+end
+
+local function Destroy(self: List)
+    for _, element in self.elements do
+        element:Destroy()
+    end
+
+    self.instance:Destroy()
+
+    table.clear(self :: any)
+end
+
+export type List = {
+    _input: Input.Input?,
+
+    elements: { [string]: ListElement.ListElement },
+    instance: typeof(asset),
+
+    Get: typeof(Get),
+    AddInput: typeof(AddInput),
+    CreateElement: typeof(CreateElement),
+    RemoveElement: typeof(RemoveElement),
+    UpdateTheme: typeof(UpdateTheme),
+    Destroy: typeof(Destroy),
+}
+
+function List.new(parent: typeof(tabAsset)): List
+    local instance = asset:Clone()
+    instance.Size = UDim2.new(1, 0, 1, -parent.UIListLayout.AbsoluteContentSize.Y - 7)
+
+    local self = {
+        elements = {},
+        instance = instance,
+
+        Get = Get,
+        AddInput = AddInput,
+        CreateElement = CreateElement,
+        RemoveElement = RemoveElement,
+        UpdateTheme = UpdateTheme,
+        Destroy = Destroy,
+    } :: List
+
+    self:UpdateTheme()
+    instance.Parent = parent
+
+    return self
+end
+
+return List]]></ProtectedString>
+							<string name="ScriptGuid">{2E40EF09-8CA3-4E09-855E-9E198655DBF4}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">List</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+						<Item class="ModuleScript" referent="RBXC810511561564EBEA9D11B1DEC7960F9">
+							<Properties>
+								<Content name="LinkedSource"><null></null></Content>
+								<ProtectedString name="Source"><![CDATA[--!strict
+local ListElement = {}
+
+local Theme = require("../../Theme")
+
+local assets = script.Parent.Parent.Parent.Assets
+local asset = assets.ListElement
+local listAsset = assets.List
+
+local function OnClicked(self: ListElement, callback: () -> ()): ListElement
+    local element = self.instance
+    self._clickedConnection = element.MouseButton1Down:Connect(function()
+        callback()
+    end)
+
+    local theme = Theme.get()
+    element.BackgroundColor3 = theme.UnselectedColor
+
+    return self
+end
+
+local function newDestroyButton(): ImageButton
+    local button = Instance.new("ImageButton")
+    button.AutoButtonColor = false
+    button.AnchorPoint = Vector2.new(1, 0.5)
+    button.BorderSizePixel = 1
+    button.Position = UDim2.new(1, -2, 0.5, 0)
+    button.Size = UDim2.fromOffset(12, 12)
+    button.ZIndex = 2
+
+    return button
+end
+
+local function AddDestroyButton(self: ListElement, callback: () -> ()?): ListElement
+    local button = newDestroyButton()
+    button.Parent = self.instance
+
+    self._removedConnection =  button.MouseButton1Down:Connect(function()
+        if callback then
+            callback()
+        end
+
+        self._removedCallback()
+        self:Destroy()
+    end)
+
+    self:UpdateTheme()
+    return self
+end
+
+local function UpdateTheme(self: ListElement)
+    local theme = Theme.get()
+    
+    local element = self.instance
+    Theme.updateFrame(element)
+    if self._clickedConnection then
+        element.BackgroundColor3 = self.selected and theme.SelectedColor or theme.UnselectedColor
+    end
+
+    if self._removedConnection then
+        local elementButton = (element :: any).ImageButton
+        Theme.updateFrame(elementButton)
+        elementButton.ImageColor3 = theme.XColor
+        elementButton.BackgroundColor3 = theme.UnselectedColor
+        elementButton.Image = theme.XImage
+    end
+
+    Theme.updateText(element.TextLabel, false)
+end
+
+local function Destroy(self: ListElement)
+    if self._removedConnection then self._removedConnection:Disconnect() end
+    if self._clickedConnection then self._clickedConnection:Disconnect() end
+
+    self.instance:Destroy()
+
+    table.clear(self :: any)
+end
+
+export type ListElement = {
+    _clickedConnection: RBXScriptConnection?,
+    _removedCallback: () -> (),
+    _removedConnection: RBXScriptConnection?,
+
+    instance: typeof(asset),
+    selected: boolean,
+
+    OnClicked: typeof(OnClicked),
+    AddDestroyButton: typeof(AddDestroyButton),
+    UpdateTheme: typeof(UpdateTheme),
+    Destroy: typeof(Destroy),
+}
+
+function ListElement.new(parent: typeof(listAsset.ScrollingFrame), removedCallback: () -> ()?, value: string): ListElement
+    local instance = asset:Clone()
+    instance.TextLabel.Text = value
+
+    local self: ListElement; self = {
+        _removedCallback = removedCallback,
+
+        instance = instance,
+
+        OnClicked = OnClicked,
+        AddDestroyButton = AddDestroyButton,
+        UpdateTheme = UpdateTheme,
+        Destroy = Destroy,
+    } :: ListElement
+
+    self:UpdateTheme()
+    instance.Parent = parent
+
+    return self
+end
+
+return ListElement]]></ProtectedString>
+								<string name="ScriptGuid">{80394410-C052-4CEC-A891-2B91FD69FB32}</string>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">ListElement</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+						</Item>
+					</Item>
+					<Item class="ModuleScript" referent="RBXD5646B0AB4684E3EA37B49F40DADEAEC">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local Split = {}
+
+local Input = require("./Input")
+local Toggle = require("./Toggle")
+local Button = require("./Button")
+
+local function sizeElement(self: Split, instance: GuiObject)
+    if #self._elements == 0 then
+        instance.Size = UDim2.new(0.5, -5, 1, 0)
+        instance.Parent = self.instance
+    else
+        instance.Size = UDim2.new(0.5, -5, 1, 0)
+        instance.AnchorPoint = Vector2.new(1, 0)
+        instance.Position = UDim2.new(1, 0, 0, 0)
+        instance.Parent = self.instance
+    end
+end
+
+local function CreateButton(self: Split, text: string, callback: () -> ()): Button.Button
+    assert(#self._elements <= 2, "split can only have 2 elements")
+
+    local button = Button.new(self.instance, text, callback)
+    sizeElement(self, button.instance)
+    table.insert(self._elements, button)
+    return button
+end
+
+local function CreateInput(self: Split, placeholderText: string, callback: (input: string) -> ()): Input.Input
+    assert(#self._elements <= 2, "split can only have 2 elements")
+
+    local input = Input.new(self.instance, placeholderText, callback)
+    sizeElement(self, input.instance)
+    table.insert(self._elements, input)
+    return input
+end
+
+local function CreateToggle(self: Split, text: string, callback: (state: boolean) -> (), defaultState: boolean?): Toggle.Toggle
+    assert(#self._elements <= 2, "split can only have 2 elements")
+
+    local toggle = Toggle.new(self.instance, text, callback, defaultState)
+    sizeElement(self, toggle.instance)
+    table.insert(self._elements, toggle)
+    return toggle
+end
+
+local function UpdateTheme(self: Split)
+    for _, element in self._elements do
+        element:UpdateTheme()
+    end
+end
+
+local function Destroy(self: Split)
+    for _, element in self._elements do
+        element:Destroy()
+    end
+    table.clear(self._elements)
+
+    self.instance:Destroy()
+
+    table.clear(self :: any)
+end
+
+export type Split = {
+    _elements: { any },
+
+    instance: Frame,
+
+    CreateButton: typeof(CreateButton),
+    CreateInput: typeof(CreateInput),
+    CreateToggle: typeof(CreateToggle),
+    UpdateTheme: typeof(UpdateTheme),
+    Destroy: typeof(Destroy),
+}
+
+function Split.new(parent: GuiObject): Split
+    local instance = Instance.new("Frame")
+    instance.Size = UDim2.new(1, 0, 0, 20)
+    instance.BackgroundTransparency = 1
+    instance.Parent = parent
+
+    return {
+        _elements = {},
+
+        instance = instance,
+
+        CreateButton = CreateButton,
+        CreateInput = CreateInput,
+        CreateToggle = CreateToggle,
+        UpdateTheme = UpdateTheme,
+        Destroy = Destroy,
+    }
+end
+
+return Split]]></ProtectedString>
+							<string name="ScriptGuid">{B591C691-6F6C-4DFF-BC3F-6A7234062213}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Split</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBX62E05FC2901D4AB7BC369504BEC0BE2C">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local Toggle = {}
+
+local Theme = require("../Theme")
+local Tip = require("../Tip")
+
+local asset = script.Parent.Parent.Assets.Toggle
+
+local function DoToggle(self: Toggle)
+    self.state = not self.state
+    self._callback(self.state)
+
+    local theme = Theme.get()
+    local button = self.instance.Button
+    button.BackgroundColor3 = self.state and theme.ToggleBackgroundColor or theme.UnselectedColor
+    button.ImageTransparency = self.state and 0 or 1
+end
+
+local function AddTip(self: Toggle, tip: Tip.Tip)
+    local tipFrame = tip.instance
+    local toggleFrame = self.instance
+    tipFrame.Position = UDim2.new(0, toggleFrame.TextLabel.TextBounds.X + 5, 0.5, 0)
+    tipFrame.Parent = toggleFrame.TextLabel
+
+    self._tip = tip
+end
+
+local function UpdateTheme(self: Toggle)
+    local toggleFrame = self.instance
+    Theme.updateFrame(toggleFrame)        
+    Theme.updateText(toggleFrame.TextLabel, false)
+
+    local theme = Theme.get()
+    local button = toggleFrame.Button
+    button.BorderColor3 = theme.BorderColor
+    button.BackgroundColor3 = self.state and theme.ToggleBackgroundColor or theme.UnselectedColor
+    button.ImageTransparency = self.state and 0 or 1
+    button.Image = theme.ToggleImage
+
+    if self._tip then 
+        self._tip:UpdateTheme() 
+    end
+end
+
+local function Destroy(self: Toggle)
+    if self._tip then self._tip:Destroy() end
+    self.instance:Destroy()
+
+    table.clear(self :: any)
+end
+
+export type Toggle = {
+    _tip: Tip.Tip?,
+    _callback: (state: boolean) -> (),
+
+    state: boolean,
+    instance: typeof(asset),
+
+    Toggle: typeof(DoToggle),
+    AddTip: typeof(AddTip),
+    UpdateTheme: typeof(UpdateTheme),
+    Destroy: typeof(Destroy),
+}
+
+function Toggle.new(parent: GuiObject, text: string, callback: (state: boolean) -> (), defaultState: boolean?): Toggle
+    local instance = asset:Clone()
+    instance.TextLabel.Text = text
+
+    local self: Toggle; self = {
+        _callback = callback,
+
+        state = false,
+        instance = instance,
+
+        Toggle = DoToggle,
+        AddTip = AddTip,
+        UpdateTheme = UpdateTheme,
+        Destroy = Destroy,
+    } :: Toggle
+
+    instance.Button.MouseButton1Down:Connect(function()
+        self:Toggle()
+    end)
+
+    self:UpdateTheme()
+    if defaultState then
+        self:Toggle()
+    end
+
+    instance.Parent = parent
+    
+    return self
+end
+
+return Toggle]]></ProtectedString>
+							<string name="ScriptGuid">{916D4864-D9B6-497B-B5A0-4DC99947E94B}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Toggle</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+				</Item>
+				<Item class="ModuleScript" referent="RBXF9C102466E7741D9807D8C6C2B7636AE">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local Theme = {}
+
+local DEFAULT_THEME_PARAMETERS: RawTheme = {
+	Name = "",
+
+    Font = "SourceSansPro",
+	TextSize = 15,
+    TextColor = { Enum.StudioStyleGuideColor.MainText.Name },
+    DimmedTextColor = { Enum.StudioStyleGuideColor.DimmedText.Name },
+	StrokeColor = Color3.new(),
+    StrokeTransparency = 0.75,  -- varies based on theme: 1 for light, 0.75 for dark if not set
+
+	BorderColor = { Enum.StudioStyleGuideColor.Border.Name },
+
+	BackgroundColor = { Enum.StudioStyleGuideColor.Light.Name },
+	BackgroundImage = "",
+
+    ForegroundColor = { Enum.StudioStyleGuideColor.MainBackground.Name },
+	ForegroundImage = "",
+
+    UnselectedColor = { Enum.StudioStyleGuideColor.Button.Name },
+    SelectedColor = { Enum.StudioStyleGuideColor.Button.Name, Enum.StudioStyleGuideModifier.Pressed.Name },
+
+    ToggleBackgroundColor = { Enum.StudioStyleGuideColor.DialogMainButton.Name },
+	ToggleImage = "rbxassetid://97413807029185",
+
+	InputColor = { Enum.StudioStyleGuideColor.MainText.Name },
+	InputImage = "rbxassetid://72207659330742",
+    TipColor = { Enum.StudioStyleGuideColor.MainText.Name },
+    TipImage = "rbxassetid://110240163333510",
+
+	XColor = { Enum.StudioStyleGuideColor.MainText.Name },
+	XImage = "rbxassetid://116654648035158",
+
+	NotificationTransparency = 0,
+    NotificationImage = "",
+    NotificationBackgroundImage = "",
+}
+
+local ContentProvider = game:GetService("ContentProvider")
+local HttpService = game:GetService("HttpService")
+
+local currentTheme: Theme
+local plugin: Plugin
+local themes: RawTheme = { Studio = { Name = "Studio" } }
+
+type RawTheme = { [string]: any }
+
+export type Theme = {
+	Name: string,
+	Id: string,
+
+	Font: Font,
+	TextSize: number,
+	TextColor: Color3,
+	DimmedTextColor: Color3,
+	StrokeColor: Color3,
+	StrokeTransparency: number,
+
+	BorderColor: Color3,
+
+	BackgroundColor: Color3,
+	BackgroundImage: string,
+
+	ForegroundColor: Color3,
+	ForegroundImage: string,
+
+	UnselectedColor: Color3,
+	SelectedColor: Color3,
+
+	ToggleBackgroundColor: Color3,
+	ToggleImage: string,
+
+	InputColor: Color3,
+	InputImage: string,
+	TipColor: Color3,
+	TipImage: string,
+
+	XColor: Color3,
+	XImage: string,
+
+	NotificationTransparency: number,
+	NotificationImage: string,
+	NotificationBackgroundImage: string,
+}
+
+local function deepCopy<T>(original: T): T
+	assert(type(original) == "table", "can only deep copy tables")
+
+	local copy = {}
+	for i, v in original :: any do
+		copy[i] = (type(v) == "table" and deepCopy(v) or v)
+	end
+
+	return copy
+end
+
+local function getFont(rawThemeFont: { any } | string): Font
+	if type(rawThemeFont) == "string" then return Font.fromName(rawThemeFont) end
+	assert(#rawThemeFont > 3, "font options is too large")
+
+	local name, weight, style = table.unpack(rawThemeFont)
+		
+	local weightEnum: Enum.FontWeight? = Enum.FontWeight:FromName(weight) -- ignore, selene and luau-lsp bug: https://github.com/Kampfkarren/selene/issues/619
+	assert(weightEnum, "font has invalid weight")
+
+	local styleEnum: Enum.FontStyle? = Enum.FontStyle:FromName(style)
+	assert(styleEnum, "font has invalid weight")
+
+	return Font.fromName(name, weightEnum, styleEnum)
+end
+
+local function normalizeRawTheme(rawTheme: RawTheme, themeId: string): Theme
+	local studioTheme = settings().Studio.Theme :: StudioTheme
+	local theme: { [string]: any } = {}
+
+	local function normalizeValue(key: string, value: any): any
+		if type(value) ~= "table" then return value end
+
+		local valueType = type( (value :: { any })[1] )
+		if valueType == "string" then
+			if #value > 2 then error(`{key} could not create a StudioStyleGuide`) end
+
+			local color, modifier = table.unpack(value :: any)
+
+			local colorEnum: Enum.StudioStyleGuideColor? = Enum.StudioStyleGuideColor:FromName(color)
+			if not colorEnum then error(`{key} could not create a StudioStyleGuide`) end
+
+			local modifierEnum: Enum.StudioStyleGuideModifier?
+			if modifier then
+				modifierEnum = Enum.StudioStyleGuideModifier:FromName(modifier :: any)
+				if not modifierEnum then error(`{key} has invalid StudioStyleGuideModifier`) end
+			end
+
+			return studioTheme:GetColor(colorEnum, modifierEnum)
+		elseif valueType == "number" then
+			if #value ~= 3 then error(`{key} needs 3 values to create a Color3`) end
+
+			local R, G, B = table.unpack(value :: any)
+			local success, result = pcall(Color3.fromRGB, R, G, B)
+			if not success then error(`{key} could not create a Color3`) end
+			return result
+		end
+
+		error(`{key} is an invalid type`)
+	end
+
+	for k, v in DEFAULT_THEME_PARAMETERS do
+		if k == "Font" then
+			theme[k] = rawTheme[k] and getFont(rawTheme[k]) or getFont(v)
+			continue
+		end
+
+		if rawTheme[k] then
+			theme[k] = normalizeValue(k, rawTheme[k])
+			continue
+		end
+
+		if k == "StrokeTransparency" then
+			theme[k] = studioTheme.Name == "Light" and 1 or 0.75
+			continue
+		end
+
+		theme[k] = normalizeValue(k, v)
+	end
+
+	theme.Id = themeId
+	return theme
+end
+
+local function preloadThemeAssets(theme: Theme)
+	local assets = {
+		theme.ForegroundImage, theme.BackgroundImage, theme.ToggleImage, theme.TipImage,
+		theme.XImage, theme.NotificationImage, theme.NotificationBackgroundImage
+	}
+	task.spawn(ContentProvider.PreloadAsync, ContentProvider, assets)
+end
+
+local function save()
+	assert(plugin, "theme needs to be initialized, call Theme.init() first")
+	
+	local themesToSave = {}
+	for themeId, theme in themes do
+		if themeId == "Studio" then continue end
+		themesToSave[themeId] = theme
+	end
+
+	plugin:SetSetting("Themes", themesToSave)
+end
+
+function Theme.init(currentPlugin: Plugin)
+	assert(not plugin, "theme is already initialized")
+	plugin = currentPlugin
+
+	local savedThemes = plugin:GetSetting("Themes") or {}
+	for themeId, theme in savedThemes do
+		themes[themeId] = theme
+	end
+
+	local savedThemeId = plugin:GetSetting("CurrentTheme")
+	if themes[savedThemeId] then
+		Theme.set(savedThemeId)
+		return
+	end
+
+	Theme.set("Studio")
+end
+
+function Theme.getThemes(): { [string]: RawTheme }
+	return themes
+end
+
+function Theme.get(): Theme
+	return currentTheme
+end
+
+function Theme.set(themeId: string)
+	local theme: RawTheme? = themes[themeId]
+	assert(theme, "theme does not exist")
+
+	currentTheme = normalizeRawTheme(theme, themeId)
+	plugin:SetSetting("CurrentTheme", themeId)
+	preloadThemeAssets(currentTheme)
+end
+
+function Theme.add(rawTheme: RawTheme): string
+	assert(type(rawTheme["Name"]) == "string", "theme requires a name")
+
+	local id = HttpService:GenerateGUID(false)
+	while themes[id] do 
+		id = HttpService:GenerateGUID(false) 
+	end
+	themes[id] = rawTheme
+
+	local success, result = pcall(normalizeRawTheme, rawTheme, id)
+	assert(success, result)
+
+	save()
+	return id
+end
+
+function Theme.updateFrame(frame: GuiObject)
+	frame.BackgroundColor3 = currentTheme.ForegroundColor
+	frame.BorderColor3 = currentTheme.BorderColor
+end
+
+function Theme.updateText(text: TextBox | TextLabel | TextButton, updateBackground: boolean?)
+	text.FontFace = currentTheme.Font
+	text.TextSize = currentTheme.TextSize
+	text.TextColor3 = currentTheme.TextColor
+	text.TextStrokeColor3 = currentTheme.StrokeColor
+	text.TextStrokeTransparency = currentTheme.StrokeTransparency
+	if text:IsA("TextBox") then text.PlaceholderColor3 = currentTheme.DimmedTextColor end
+
+	if updateBackground then 
+		Theme.updateFrame(text) 
+	end
+end
+
+function Theme.remove(themeId: string)
+	themes[themeId] = nil
+	save()
+end
+
+return Theme
+]]></ProtectedString>
+						<string name="ScriptGuid">{B98B7870-752A-435B-AAEF-C82D20F42788}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">Theme</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+				</Item>
+				<Item class="ModuleScript" referent="RBX0B1F5B25945542729B88AE753BB4CCE4">
+					<Properties>
+						<Content name="LinkedSource"><null></null></Content>
+						<ProtectedString name="Source"><![CDATA[--!strict
+local Tip = {}
+
+local Theme = require("./Theme")
+
+local assets = script.Parent.Assets
+local tipBarAsset = assets.MainFrame.Tip
+
+type TipBarAsset = typeof(tipBarAsset)
+
+local function UpdateTheme(self: Tip)
+    local theme = Theme.get()
+    self.instance.ImageColor3 = theme.TipColor
+    self.instance.Image = theme.TipImage
+end
+
+local function Destroy(self: Tip)
+    self.instance:Destroy()
+    table.clear(self :: any)
+end
+
+export type Tip = {
+    _tipBar: TipBarAsset,
+
+    instance: ImageButton,
+
+    UpdateTheme: typeof(UpdateTheme),
+    Destroy: typeof(Destroy)
+}
+
+local function newTipButton(): ImageButton
+    local button = Instance.new("ImageButton")
+    button.AnchorPoint = Vector2.new(0, 0.5)
+    button.BackgroundTransparency = 1
+    button.Size = UDim2.fromOffset(15, 15)
+    button.ZIndex = 2
+    button.ImageTransparency = 0.5
+
+    return button
+end
+
+function Tip.new(tipBar: TipBarAsset, text: string): Tip
+    local instance = newTipButton()
+
+    instance.MouseEnter:Connect(function()
+        instance.ImageTransparency = 0
+        tipBar.Frame.TipText.Text = text
+        tipBar.Visible = true
+    end)
+
+    instance.MouseLeave:Connect(function()
+        instance.ImageTransparency = 0.5
+        tipBar.Visible = false
+    end)
+
+    local self: Tip = {
+        _tipBar = tipBar,
+
+        instance = instance,
+
+        UpdateTheme = UpdateTheme,
+        Destroy = Destroy,
+    }
+    self:UpdateTheme()
+    return self
+end
+
+return Tip]]></ProtectedString>
+						<string name="ScriptGuid">{4AE7687C-A3E5-4318-B1E5-5C3234229BE4}</string>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">Tip</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+				</Item>
+				<Item class="Folder" referent="RBXCB8E0989BDAF4A0F80ED8C15B50BFEE3">
+					<Properties>
+						<BinaryString name="AttributesSerialize"></BinaryString>
+						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+						<bool name="DefinesCapabilities">false</bool>
+						<string name="Name">Assets</string>
+						<int64 name="SourceAssetId">-1</int64>
+						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+					</Properties>
+					<Item class="Frame" referent="RBX6A4A30FF56AC4503B7D761A051E00400">
+						<Properties>
+							<token name="Style">0</token>
+							<bool name="Active">false</bool>
+							<Vector2 name="AnchorPoint">
+								<X>0</X>
+								<Y>0</Y>
+							</Vector2>
+							<token name="AutomaticSize">0</token>
+							<Color3 name="BackgroundColor3">
+								<R>1</R>
+								<G>1</G>
+								<B>1</B>
+							</Color3>
+							<float name="BackgroundTransparency">1</float>
+							<Color3 name="BorderColor3">
+								<R>0</R>
+								<G>0</G>
+								<B>0</B>
+							</Color3>
+							<token name="BorderMode">0</token>
+							<int name="BorderSizePixel">0</int>
+							<bool name="ClipsDescendants">false</bool>
+							<bool name="Draggable">false</bool>
+							<bool name="Interactable">true</bool>
+							<int name="LayoutOrder">1</int>
+							<Ref name="NextSelectionDown">null</Ref>
+							<Ref name="NextSelectionLeft">null</Ref>
+							<Ref name="NextSelectionRight">null</Ref>
+							<Ref name="NextSelectionUp">null</Ref>
+							<UDim2 name="Position">
+								<XS>0</XS>
+								<XO>0</XO>
+								<YS>0</YS>
+								<YO>0</YO>
+							</UDim2>
+							<float name="Rotation">0</float>
+							<bool name="Selectable">false</bool>
+							<Ref name="SelectionImageObject">null</Ref>
+							<int name="SelectionOrder">0</int>
+							<token name="Sink">0</token>
+							<UDim2 name="Size">
+								<XS>1</XS>
+								<XO>0</XO>
+								<YS>0</YS>
+								<YO>50</YO>
+							</UDim2>
+							<token name="SizeConstraint">0</token>
+							<bool name="Visible">true</bool>
+							<int name="ZIndex">2</int>
+							<bool name="AutoLocalize">true</bool>
+							<Ref name="RootLocalizationTable">null</Ref>
+							<token name="SelectionBehaviorDown">0</token>
+							<token name="SelectionBehaviorLeft">0</token>
+							<token name="SelectionBehaviorRight">0</token>
+							<token name="SelectionBehaviorUp">0</token>
+							<bool name="SelectionGroup">false</bool>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">List</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+						<Item class="ScrollingFrame" referent="RBX850FBA3A19174DCC834656D50EA23C86">
+							<Properties>
+								<token name="AutomaticCanvasSize">2</token>
+								<Content name="BottomImage"><url>rbxasset://textures/ui/Scroll/scroll-bottom.png</url></Content>
+								<Vector2 name="CanvasPosition">
+									<X>0</X>
+									<Y>0</Y>
+								</Vector2>
+								<UDim2 name="CanvasSize">
+									<XS>0</XS>
+									<XO>0</XO>
+									<YS>0</YS>
+									<YO>0</YO>
+								</UDim2>
+								<token name="ElasticBehavior">0</token>
+								<token name="HorizontalScrollBarInset">0</token>
+								<Content name="MidImage"><url>rbxasset://textures/ui/Scroll/scroll-middle.png</url></Content>
+								<Color3 name="ScrollBarImageColor3">
+									<R>1</R>
+									<G>1</G>
+									<B>1</B>
+								</Color3>
+								<float name="ScrollBarImageTransparency">0</float>
+								<int name="ScrollBarThickness">0</int>
+								<token name="ScrollingDirection">4</token>
+								<bool name="ScrollingEnabled">true</bool>
+								<Content name="TopImage"><url>rbxasset://textures/ui/Scroll/scroll-top.png</url></Content>
+								<token name="VerticalScrollBarInset">0</token>
+								<token name="VerticalScrollBarPosition">0</token>
+								<bool name="Active">false</bool>
+								<Vector2 name="AnchorPoint">
+									<X>0.5</X>
+									<Y>0</Y>
+								</Vector2>
+								<token name="AutomaticSize">0</token>
+								<Color3 name="BackgroundColor3">
+									<R>0.180392161</R>
+									<G>0.180392161</G>
+									<B>0.180392161</B>
+								</Color3>
+								<float name="BackgroundTransparency">0</float>
+								<Color3 name="BorderColor3">
+									<R>0.13333334</R>
+									<G>0.13333334</G>
+									<B>0.13333334</B>
+								</Color3>
+								<token name="BorderMode">0</token>
+								<int name="BorderSizePixel">1</int>
+								<bool name="ClipsDescendants">true</bool>
+								<bool name="Draggable">false</bool>
+								<bool name="Interactable">true</bool>
+								<int name="LayoutOrder">1</int>
+								<Ref name="NextSelectionDown">null</Ref>
+								<Ref name="NextSelectionLeft">null</Ref>
+								<Ref name="NextSelectionRight">null</Ref>
+								<Ref name="NextSelectionUp">null</Ref>
+								<UDim2 name="Position">
+									<XS>0.5</XS>
+									<XO>0</XO>
+									<YS>0</YS>
+									<YO>0</YO>
+								</UDim2>
+								<float name="Rotation">0</float>
+								<bool name="Selectable">false</bool>
+								<Ref name="SelectionImageObject">null</Ref>
+								<int name="SelectionOrder">0</int>
+								<token name="Sink">0</token>
+								<UDim2 name="Size">
+									<XS>1</XS>
+									<XO>0</XO>
+									<YS>1</YS>
+									<YO>0</YO>
+								</UDim2>
+								<token name="SizeConstraint">0</token>
+								<bool name="Visible">true</bool>
+								<int name="ZIndex">2</int>
+								<bool name="AutoLocalize">true</bool>
+								<Ref name="RootLocalizationTable">null</Ref>
+								<token name="SelectionBehaviorDown">0</token>
+								<token name="SelectionBehaviorLeft">0</token>
+								<token name="SelectionBehaviorRight">0</token>
+								<token name="SelectionBehaviorUp">0</token>
+								<bool name="SelectionGroup">true</bool>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">ScrollingFrame</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+							<Item class="UIPadding" referent="RBXEFE859A60AF74B2383B28C21975D68C4">
+								<Properties>
+									<UDim name="PaddingBottom">
+										<S>0</S>
+										<O>2</O>
+									</UDim>
+									<UDim name="PaddingLeft">
+										<S>0</S>
+										<O>2</O>
+									</UDim>
+									<UDim name="PaddingRight">
+										<S>0</S>
+										<O>2</O>
+									</UDim>
+									<UDim name="PaddingTop">
+										<S>0</S>
+										<O>2</O>
+									</UDim>
+									<BinaryString name="AttributesSerialize"></BinaryString>
+									<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+									<bool name="DefinesCapabilities">false</bool>
+									<string name="Name">UIPadding</string>
+									<int64 name="SourceAssetId">-1</int64>
+									<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+								</Properties>
+							</Item>
+							<Item class="UIListLayout" referent="RBX2A0F1DC369FA4A8B895AEAB0FA92A5B3">
+								<Properties>
+									<token name="HorizontalFlex">0</token>
+									<token name="ItemLineAlignment">0</token>
+									<UDim name="Padding">
+										<S>0</S>
+										<O>3</O>
+									</UDim>
+									<token name="VerticalFlex">0</token>
+									<bool name="Wraps">false</bool>
+									<token name="FillDirection">1</token>
+									<token name="HorizontalAlignment">1</token>
+									<token name="SortOrder">2</token>
+									<token name="VerticalAlignment">1</token>
+									<BinaryString name="AttributesSerialize"></BinaryString>
+									<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+									<bool name="DefinesCapabilities">false</bool>
+									<string name="Name">UIListLayout</string>
+									<int64 name="SourceAssetId">-1</int64>
+									<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+								</Properties>
+							</Item>
+						</Item>
+					</Item>
+					<Item class="Frame" referent="RBXC5DC0FB8D0AF4B9D95E846CB3AC26C8B">
+						<Properties>
+							<token name="Style">0</token>
+							<bool name="Active">false</bool>
+							<Vector2 name="AnchorPoint">
+								<X>0.5</X>
+								<Y>0.5</Y>
+							</Vector2>
+							<token name="AutomaticSize">0</token>
+							<Color3 name="BackgroundColor3">
+								<R>1</R>
+								<G>1</G>
+								<B>1</B>
+							</Color3>
+							<float name="BackgroundTransparency">1</float>
+							<Color3 name="BorderColor3">
+								<R>0</R>
+								<G>0</G>
+								<B>0</B>
+							</Color3>
+							<token name="BorderMode">0</token>
+							<int name="BorderSizePixel">0</int>
+							<bool name="ClipsDescendants">false</bool>
+							<bool name="Draggable">false</bool>
+							<bool name="Interactable">true</bool>
+							<int name="LayoutOrder">0</int>
+							<Ref name="NextSelectionDown">null</Ref>
+							<Ref name="NextSelectionLeft">null</Ref>
+							<Ref name="NextSelectionRight">null</Ref>
+							<Ref name="NextSelectionUp">null</Ref>
+							<UDim2 name="Position">
+								<XS>0.5</XS>
+								<XO>0</XO>
+								<YS>0.5</YS>
+								<YO>0</YO>
+							</UDim2>
+							<float name="Rotation">0</float>
+							<bool name="Selectable">false</bool>
+							<Ref name="SelectionImageObject">null</Ref>
+							<int name="SelectionOrder">0</int>
+							<token name="Sink">0</token>
+							<UDim2 name="Size">
+								<XS>1</XS>
+								<XO>-8</XO>
+								<YS>1</YS>
+								<YO>-8</YO>
+							</UDim2>
+							<token name="SizeConstraint">0</token>
+							<bool name="Visible">false</bool>
+							<int name="ZIndex">3</int>
+							<bool name="AutoLocalize">true</bool>
+							<Ref name="RootLocalizationTable">null</Ref>
+							<token name="SelectionBehaviorDown">0</token>
+							<token name="SelectionBehaviorLeft">0</token>
+							<token name="SelectionBehaviorRight">0</token>
+							<token name="SelectionBehaviorUp">0</token>
+							<bool name="SelectionGroup">false</bool>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Tab</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+						<Item class="UIListLayout" referent="RBXCA771AFC93F1441C9E974C18B7D55D80">
+							<Properties>
+								<token name="HorizontalFlex">0</token>
+								<token name="ItemLineAlignment">0</token>
+								<UDim name="Padding">
+									<S>0</S>
+									<O>7</O>
+								</UDim>
+								<token name="VerticalFlex">0</token>
+								<bool name="Wraps">false</bool>
+								<token name="FillDirection">1</token>
+								<token name="HorizontalAlignment">1</token>
+								<token name="SortOrder">2</token>
+								<token name="VerticalAlignment">1</token>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">UIListLayout</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+						</Item>
+						<Item class="UIPadding" referent="RBX272F3FA8248F444BA4C590078429F4E8">
+							<Properties>
+								<UDim name="PaddingBottom">
+									<S>0</S>
+									<O>3</O>
+								</UDim>
+								<UDim name="PaddingLeft">
+									<S>0</S>
+									<O>3</O>
+								</UDim>
+								<UDim name="PaddingRight">
+									<S>0</S>
+									<O>3</O>
+								</UDim>
+								<UDim name="PaddingTop">
+									<S>0</S>
+									<O>3</O>
+								</UDim>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">UIPadding</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+						</Item>
+					</Item>
+					<Item class="TextButton" referent="RBXB13F702577B34330AF6769EC0C50387E">
+						<Properties>
+							<Font name="FontFace">
+								<Family><url>rbxasset://fonts/families/SourceSansPro.json</url></Family>
+								<Weight>300</Weight>
+								<Style>Normal</Style>
+							</Font>
+							<float name="LineHeight">1</float>
+							<string name="LocalizationMatchIdentifier"></string>
+							<string name="LocalizationMatchedSourceText"></string>
+							<int name="MaxVisibleGraphemes">-1</int>
+							<string name="OpenTypeFeatures"></string>
+							<bool name="RichText">false</bool>
+							<string name="Text">Reupload</string>
+							<Color3 name="TextColor3">
+								<R>1</R>
+								<G>1</G>
+								<B>1</B>
+							</Color3>
+							<token name="TextDirection">0</token>
+							<bool name="TextScaled">false</bool>
+							<float name="TextSize">15</float>
+							<Color3 name="TextStrokeColor3">
+								<R>0</R>
+								<G>0</G>
+								<B>0</B>
+							</Color3>
+							<float name="TextStrokeTransparency">0.75</float>
+							<float name="TextTransparency">0</float>
+							<token name="TextTruncate">0</token>
+							<bool name="TextWrapped">false</bool>
+							<token name="TextXAlignment">2</token>
+							<token name="TextYAlignment">1</token>
+							<bool name="AutoButtonColor">false</bool>
+							<Ref name="HoverHapticEffect">null</Ref>
+							<bool name="Modal">false</bool>
+							<Ref name="PressHapticEffect">null</Ref>
+							<bool name="Selected">false</bool>
+							<token name="Style">0</token>
+							<bool name="Active">false</bool>
+							<Vector2 name="AnchorPoint">
+								<X>0.5</X>
+								<Y>0</Y>
+							</Vector2>
+							<token name="AutomaticSize">0</token>
+							<Color3 name="BackgroundColor3">
+								<R>0.20784314</R>
+								<G>0.20784314</G>
+								<B>0.20784314</B>
+							</Color3>
+							<float name="BackgroundTransparency">0</float>
+							<Color3 name="BorderColor3">
+								<R>0.13333334</R>
+								<G>0.13333334</G>
+								<B>0.13333334</B>
+							</Color3>
+							<token name="BorderMode">0</token>
+							<int name="BorderSizePixel">1</int>
+							<bool name="ClipsDescendants">false</bool>
+							<bool name="Draggable">false</bool>
+							<bool name="Interactable">true</bool>
+							<int name="LayoutOrder">1</int>
+							<Ref name="NextSelectionDown">null</Ref>
+							<Ref name="NextSelectionLeft">null</Ref>
+							<Ref name="NextSelectionRight">null</Ref>
+							<Ref name="NextSelectionUp">null</Ref>
+							<UDim2 name="Position">
+								<XS>0.5</XS>
+								<XO>0</XO>
+								<YS>0</YS>
+								<YO>4</YO>
+							</UDim2>
+							<float name="Rotation">0</float>
+							<bool name="Selectable">false</bool>
+							<Ref name="SelectionImageObject">null</Ref>
+							<int name="SelectionOrder">0</int>
+							<token name="Sink">1</token>
+							<UDim2 name="Size">
+								<XS>1</XS>
+								<XO>0</XO>
+								<YS>0</YS>
+								<YO>20</YO>
+							</UDim2>
+							<token name="SizeConstraint">0</token>
+							<bool name="Visible">true</bool>
+							<int name="ZIndex">2</int>
+							<bool name="AutoLocalize">true</bool>
+							<Ref name="RootLocalizationTable">null</Ref>
+							<token name="SelectionBehaviorDown">0</token>
+							<token name="SelectionBehaviorLeft">0</token>
+							<token name="SelectionBehaviorRight">0</token>
+							<token name="SelectionBehaviorUp">0</token>
+							<bool name="SelectionGroup">false</bool>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Button</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+					<Item class="Frame" referent="RBXD3581D1241C445F691F0D74A6F934728">
+						<Properties>
+							<token name="Style">0</token>
+							<bool name="Active">false</bool>
+							<Vector2 name="AnchorPoint">
+								<X>0</X>
+								<Y>0</Y>
+							</Vector2>
+							<token name="AutomaticSize">0</token>
+							<Color3 name="BackgroundColor3">
+								<R>0.20784314</R>
+								<G>0.20784314</G>
+								<B>0.20784314</B>
+							</Color3>
+							<float name="BackgroundTransparency">0</float>
+							<Color3 name="BorderColor3">
+								<R>0.13333334</R>
+								<G>0.13333334</G>
+								<B>0.13333334</B>
+							</Color3>
+							<token name="BorderMode">0</token>
+							<int name="BorderSizePixel">1</int>
+							<bool name="ClipsDescendants">false</bool>
+							<bool name="Draggable">false</bool>
+							<bool name="Interactable">true</bool>
+							<int name="LayoutOrder">1</int>
+							<Ref name="NextSelectionDown">null</Ref>
+							<Ref name="NextSelectionLeft">null</Ref>
+							<Ref name="NextSelectionRight">null</Ref>
+							<Ref name="NextSelectionUp">null</Ref>
+							<UDim2 name="Position">
+								<XS>0</XS>
+								<XO>0</XO>
+								<YS>0</YS>
+								<YO>0</YO>
+							</UDim2>
+							<float name="Rotation">0</float>
+							<bool name="Selectable">false</bool>
+							<Ref name="SelectionImageObject">null</Ref>
+							<int name="SelectionOrder">0</int>
+							<token name="Sink">0</token>
+							<UDim2 name="Size">
+								<XS>1</XS>
+								<XO>0</XO>
+								<YS>0</YS>
+								<YO>20</YO>
+							</UDim2>
+							<token name="SizeConstraint">0</token>
+							<bool name="Visible">true</bool>
+							<int name="ZIndex">2</int>
+							<bool name="AutoLocalize">true</bool>
+							<Ref name="RootLocalizationTable">null</Ref>
+							<token name="SelectionBehaviorDown">0</token>
+							<token name="SelectionBehaviorLeft">0</token>
+							<token name="SelectionBehaviorRight">0</token>
+							<token name="SelectionBehaviorUp">0</token>
+							<bool name="SelectionGroup">false</bool>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Toggle</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+						<Item class="ImageButton" referent="RBX0BBB9F549298447DA5EFFF215ECE1DBB">
+							<Properties>
+								<Content name="HoverImage"><null></null></Content>
+								<Content name="Image"><null></null></Content>
+								<Color3 name="ImageColor3">
+									<R>1</R>
+									<G>1</G>
+									<B>1</B>
+								</Color3>
+								<Vector2 name="ImageRectOffset">
+									<X>0</X>
+									<Y>0</Y>
+								</Vector2>
+								<Vector2 name="ImageRectSize">
+									<X>0</X>
+									<Y>0</Y>
+								</Vector2>
+								<float name="ImageTransparency">0</float>
+								<Content name="PressedImage"><null></null></Content>
+								<token name="ResampleMode">1</token>
+								<token name="ScaleType">0</token>
+								<Rect2D name="SliceCenter">
+									<min>
+										<X>0</X>
+										<Y>0</Y>
+									</min>
+									<max>
+										<X>0</X>
+										<Y>0</Y>
+									</max>
+								</Rect2D>
+								<float name="SliceScale">1</float>
+								<UDim2 name="TileSize">
+									<XS>1</XS>
+									<XO>0</XO>
+									<YS>1</YS>
+									<YO>0</YO>
+								</UDim2>
+								<bool name="AutoButtonColor">false</bool>
+								<Ref name="HoverHapticEffect">null</Ref>
+								<bool name="Modal">false</bool>
+								<Ref name="PressHapticEffect">null</Ref>
+								<bool name="Selected">false</bool>
+								<token name="Style">0</token>
+								<bool name="Active">false</bool>
+								<Vector2 name="AnchorPoint">
+									<X>0</X>
+									<Y>0.5</Y>
+								</Vector2>
+								<token name="AutomaticSize">0</token>
+								<Color3 name="BackgroundColor3">
+									<R>0.20784314</R>
+									<G>0.20784314</G>
+									<B>0.20784314</B>
+								</Color3>
+								<float name="BackgroundTransparency">0</float>
+								<Color3 name="BorderColor3">
+									<R>0.13333334</R>
+									<G>0.13333334</G>
+									<B>0.13333334</B>
+								</Color3>
+								<token name="BorderMode">0</token>
+								<int name="BorderSizePixel">1</int>
+								<bool name="ClipsDescendants">false</bool>
+								<bool name="Draggable">false</bool>
+								<bool name="Interactable">true</bool>
+								<int name="LayoutOrder">0</int>
+								<Ref name="NextSelectionDown">null</Ref>
+								<Ref name="NextSelectionLeft">null</Ref>
+								<Ref name="NextSelectionRight">null</Ref>
+								<Ref name="NextSelectionUp">null</Ref>
+								<UDim2 name="Position">
+									<XS>0</XS>
+									<XO>2</XO>
+									<YS>0.5</YS>
+									<YO>0</YO>
+								</UDim2>
+								<float name="Rotation">0</float>
+								<bool name="Selectable">false</bool>
+								<Ref name="SelectionImageObject">null</Ref>
+								<int name="SelectionOrder">0</int>
+								<token name="Sink">1</token>
+								<UDim2 name="Size">
+									<XS>0</XS>
+									<XO>16</XO>
+									<YS>0</YS>
+									<YO>16</YO>
+								</UDim2>
+								<token name="SizeConstraint">0</token>
+								<bool name="Visible">true</bool>
+								<int name="ZIndex">2</int>
+								<bool name="AutoLocalize">true</bool>
+								<Ref name="RootLocalizationTable">null</Ref>
+								<token name="SelectionBehaviorDown">0</token>
+								<token name="SelectionBehaviorLeft">0</token>
+								<token name="SelectionBehaviorRight">0</token>
+								<token name="SelectionBehaviorUp">0</token>
+								<bool name="SelectionGroup">false</bool>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">Button</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+						</Item>
+						<Item class="TextLabel" referent="RBX326FA08015D74ECE8D0AA2138B06AD2C">
+							<Properties>
+								<Font name="FontFace">
+									<Family><url>rbxasset://fonts/families/SourceSansPro.json</url></Family>
+									<Weight>300</Weight>
+									<Style>Normal</Style>
+								</Font>
+								<float name="LineHeight">1</float>
+								<string name="LocalizationMatchIdentifier"></string>
+								<string name="LocalizationMatchedSourceText"></string>
+								<int name="MaxVisibleGraphemes">-1</int>
+								<string name="OpenTypeFeatures"></string>
+								<bool name="RichText">false</bool>
+								<string name="Text">Toggle</string>
+								<Color3 name="TextColor3">
+									<R>1</R>
+									<G>1</G>
+									<B>1</B>
+								</Color3>
+								<token name="TextDirection">0</token>
+								<bool name="TextScaled">false</bool>
+								<float name="TextSize">15</float>
+								<Color3 name="TextStrokeColor3">
+									<R>0</R>
+									<G>0</G>
+									<B>0</B>
+								</Color3>
+								<float name="TextStrokeTransparency">0.75</float>
+								<float name="TextTransparency">0</float>
+								<token name="TextTruncate">0</token>
+								<bool name="TextWrapped">false</bool>
+								<token name="TextXAlignment">0</token>
+								<token name="TextYAlignment">1</token>
+								<bool name="Active">false</bool>
+								<Vector2 name="AnchorPoint">
+									<X>0</X>
+									<Y>0.5</Y>
+								</Vector2>
+								<token name="AutomaticSize">0</token>
+								<Color3 name="BackgroundColor3">
+									<R>0.180392161</R>
+									<G>0.180392161</G>
+									<B>0.180392161</B>
+								</Color3>
+								<float name="BackgroundTransparency">1</float>
+								<Color3 name="BorderColor3">
+									<R>0.13333334</R>
+									<G>0.13333334</G>
+									<B>0.13333334</B>
+								</Color3>
+								<token name="BorderMode">0</token>
+								<int name="BorderSizePixel">1</int>
+								<bool name="ClipsDescendants">false</bool>
+								<bool name="Draggable">false</bool>
+								<bool name="Interactable">true</bool>
+								<int name="LayoutOrder">1</int>
+								<Ref name="NextSelectionDown">null</Ref>
+								<Ref name="NextSelectionLeft">null</Ref>
+								<Ref name="NextSelectionRight">null</Ref>
+								<Ref name="NextSelectionUp">null</Ref>
+								<UDim2 name="Position">
+									<XS>0</XS>
+									<XO>22</XO>
+									<YS>0.5</YS>
+									<YO>0</YO>
+								</UDim2>
+								<float name="Rotation">0</float>
+								<bool name="Selectable">false</bool>
+								<Ref name="SelectionImageObject">null</Ref>
+								<int name="SelectionOrder">0</int>
+								<token name="Sink">0</token>
+								<UDim2 name="Size">
+									<XS>1</XS>
+									<XO>-10</XO>
+									<YS>1</YS>
+									<YO>-2</YO>
+								</UDim2>
+								<token name="SizeConstraint">0</token>
+								<bool name="Visible">true</bool>
+								<int name="ZIndex">2</int>
+								<bool name="AutoLocalize">true</bool>
+								<Ref name="RootLocalizationTable">null</Ref>
+								<token name="SelectionBehaviorDown">0</token>
+								<token name="SelectionBehaviorLeft">0</token>
+								<token name="SelectionBehaviorRight">0</token>
+								<token name="SelectionBehaviorUp">0</token>
+								<bool name="SelectionGroup">false</bool>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">TextLabel</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+						</Item>
+					</Item>
+					<Item class="ImageButton" referent="RBX882B45773A264DCBAF430A223B3B0DC8">
+						<Properties>
+							<Content name="HoverImage"><null></null></Content>
+							<Content name="Image"><null></null></Content>
+							<Color3 name="ImageColor3">
+								<R>1</R>
+								<G>1</G>
+								<B>1</B>
+							</Color3>
+							<Vector2 name="ImageRectOffset">
+								<X>0</X>
+								<Y>0</Y>
+							</Vector2>
+							<Vector2 name="ImageRectSize">
+								<X>0</X>
+								<Y>0</Y>
+							</Vector2>
+							<float name="ImageTransparency">0</float>
+							<Content name="PressedImage"><null></null></Content>
+							<token name="ResampleMode">0</token>
+							<token name="ScaleType">0</token>
+							<Rect2D name="SliceCenter">
+								<min>
+									<X>0</X>
+									<Y>0</Y>
+								</min>
+								<max>
+									<X>0</X>
+									<Y>0</Y>
+								</max>
+							</Rect2D>
+							<float name="SliceScale">1</float>
+							<UDim2 name="TileSize">
+								<XS>1</XS>
+								<XO>0</XO>
+								<YS>1</YS>
+								<YO>0</YO>
+							</UDim2>
+							<bool name="AutoButtonColor">false</bool>
+							<Ref name="HoverHapticEffect">null</Ref>
+							<bool name="Modal">false</bool>
+							<Ref name="PressHapticEffect">null</Ref>
+							<bool name="Selected">false</bool>
+							<token name="Style">0</token>
+							<bool name="Active">false</bool>
+							<Vector2 name="AnchorPoint">
+								<X>0.5</X>
+								<Y>0.5</Y>
+							</Vector2>
+							<token name="AutomaticSize">0</token>
+							<Color3 name="BackgroundColor3">
+								<R>0.20784314</R>
+								<G>0.20784314</G>
+								<B>0.20784314</B>
+							</Color3>
+							<float name="BackgroundTransparency">0</float>
+							<Color3 name="BorderColor3">
+								<R>0.13333334</R>
+								<G>0.13333334</G>
+								<B>0.13333334</B>
+							</Color3>
+							<token name="BorderMode">0</token>
+							<int name="BorderSizePixel">1</int>
+							<bool name="ClipsDescendants">false</bool>
+							<bool name="Draggable">false</bool>
+							<bool name="Interactable">true</bool>
+							<int name="LayoutOrder">1</int>
+							<Ref name="NextSelectionDown">null</Ref>
+							<Ref name="NextSelectionLeft">null</Ref>
+							<Ref name="NextSelectionRight">null</Ref>
+							<Ref name="NextSelectionUp">null</Ref>
+							<UDim2 name="Position">
+								<XS>0.5</XS>
+								<XO>0</XO>
+								<YS>0</YS>
+								<YO>78</YO>
+							</UDim2>
+							<float name="Rotation">0</float>
+							<bool name="Selectable">false</bool>
+							<Ref name="SelectionImageObject">null</Ref>
+							<int name="SelectionOrder">0</int>
+							<token name="Sink">1</token>
+							<UDim2 name="Size">
+								<XS>1</XS>
+								<XO>0</XO>
+								<YS>0</YS>
+								<YO>16</YO>
+							</UDim2>
+							<token name="SizeConstraint">0</token>
+							<bool name="Visible">true</bool>
+							<int name="ZIndex">2</int>
+							<bool name="AutoLocalize">true</bool>
+							<Ref name="RootLocalizationTable">null</Ref>
+							<token name="SelectionBehaviorDown">0</token>
+							<token name="SelectionBehaviorLeft">0</token>
+							<token name="SelectionBehaviorRight">0</token>
+							<token name="SelectionBehaviorUp">0</token>
+							<bool name="SelectionGroup">false</bool>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">ListElement</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+						<Item class="TextLabel" referent="RBX31976232D2E9494ABD45481441F37041">
+							<Properties>
+								<Font name="FontFace">
+									<Family><url>rbxasset://fonts/families/SourceSansPro.json</url></Family>
+									<Weight>300</Weight>
+									<Style>Normal</Style>
+								</Font>
+								<float name="LineHeight">1</float>
+								<string name="LocalizationMatchIdentifier"></string>
+								<string name="LocalizationMatchedSourceText"></string>
+								<int name="MaxVisibleGraphemes">-1</int>
+								<string name="OpenTypeFeatures"></string>
+								<bool name="RichText">false</bool>
+								<string name="Text">Light</string>
+								<Color3 name="TextColor3">
+									<R>1</R>
+									<G>1</G>
+									<B>1</B>
+								</Color3>
+								<token name="TextDirection">0</token>
+								<bool name="TextScaled">false</bool>
+								<float name="TextSize">15</float>
+								<Color3 name="TextStrokeColor3">
+									<R>0</R>
+									<G>0</G>
+									<B>0</B>
+								</Color3>
+								<float name="TextStrokeTransparency">0.75</float>
+								<float name="TextTransparency">0</float>
+								<token name="TextTruncate">1</token>
+								<bool name="TextWrapped">false</bool>
+								<token name="TextXAlignment">0</token>
+								<token name="TextYAlignment">1</token>
+								<bool name="Active">false</bool>
+								<Vector2 name="AnchorPoint">
+									<X>0</X>
+									<Y>0.5</Y>
+								</Vector2>
+								<token name="AutomaticSize">0</token>
+								<Color3 name="BackgroundColor3">
+									<R>0.180392161</R>
+									<G>0.180392161</G>
+									<B>0.180392161</B>
+								</Color3>
+								<float name="BackgroundTransparency">1</float>
+								<Color3 name="BorderColor3">
+									<R>0.13333334</R>
+									<G>0.13333334</G>
+									<B>0.13333334</B>
+								</Color3>
+								<token name="BorderMode">0</token>
+								<int name="BorderSizePixel">1</int>
+								<bool name="ClipsDescendants">false</bool>
+								<bool name="Draggable">false</bool>
+								<bool name="Interactable">true</bool>
+								<int name="LayoutOrder">1</int>
+								<Ref name="NextSelectionDown">null</Ref>
+								<Ref name="NextSelectionLeft">null</Ref>
+								<Ref name="NextSelectionRight">null</Ref>
+								<Ref name="NextSelectionUp">null</Ref>
+								<UDim2 name="Position">
+									<XS>0</XS>
+									<XO>5</XO>
+									<YS>0.5</YS>
+									<YO>0</YO>
+								</UDim2>
+								<float name="Rotation">0</float>
+								<bool name="Selectable">false</bool>
+								<Ref name="SelectionImageObject">null</Ref>
+								<int name="SelectionOrder">0</int>
+								<token name="Sink">0</token>
+								<UDim2 name="Size">
+									<XS>1</XS>
+									<XO>-25</XO>
+									<YS>1</YS>
+									<YO>-2</YO>
+								</UDim2>
+								<token name="SizeConstraint">0</token>
+								<bool name="Visible">true</bool>
+								<int name="ZIndex">2</int>
+								<bool name="AutoLocalize">true</bool>
+								<Ref name="RootLocalizationTable">null</Ref>
+								<token name="SelectionBehaviorDown">0</token>
+								<token name="SelectionBehaviorLeft">0</token>
+								<token name="SelectionBehaviorRight">0</token>
+								<token name="SelectionBehaviorUp">0</token>
+								<bool name="SelectionGroup">false</bool>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">TextLabel</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+						</Item>
+					</Item>
+					<Item class="ImageLabel" referent="RBX1E93167331D4427A88F02D8A4853A8DD">
+						<Properties>
+							<Content name="Image"><null></null></Content>
+							<Color3 name="ImageColor3">
+								<R>1</R>
+								<G>1</G>
+								<B>1</B>
+							</Color3>
+							<Vector2 name="ImageRectOffset">
+								<X>0</X>
+								<Y>0</Y>
+							</Vector2>
+							<Vector2 name="ImageRectSize">
+								<X>0</X>
+								<Y>0</Y>
+							</Vector2>
+							<float name="ImageTransparency">0</float>
+							<token name="ResampleMode">0</token>
+							<token name="ScaleType">0</token>
+							<Rect2D name="SliceCenter">
+								<min>
+									<X>0</X>
+									<Y>0</Y>
+								</min>
+								<max>
+									<X>0</X>
+									<Y>0</Y>
+								</max>
+							</Rect2D>
+							<float name="SliceScale">1</float>
+							<UDim2 name="TileSize">
+								<XS>1</XS>
+								<XO>0</XO>
+								<YS>1</YS>
+								<YO>0</YO>
+							</UDim2>
+							<bool name="Active">false</bool>
+							<Vector2 name="AnchorPoint">
+								<X>0</X>
+								<Y>0</Y>
+							</Vector2>
+							<token name="AutomaticSize">0</token>
+							<Color3 name="BackgroundColor3">
+								<R>0.250980407</R>
+								<G>0.250980407</G>
+								<B>0.250980407</B>
+							</Color3>
+							<float name="BackgroundTransparency">0</float>
+							<Color3 name="BorderColor3">
+								<R>0</R>
+								<G>0</G>
+								<B>0</B>
+							</Color3>
+							<token name="BorderMode">0</token>
+							<int name="BorderSizePixel">0</int>
+							<bool name="ClipsDescendants">false</bool>
+							<bool name="Draggable">false</bool>
+							<bool name="Interactable">true</bool>
+							<int name="LayoutOrder">0</int>
+							<Ref name="NextSelectionDown">null</Ref>
+							<Ref name="NextSelectionLeft">null</Ref>
+							<Ref name="NextSelectionRight">null</Ref>
+							<Ref name="NextSelectionUp">null</Ref>
+							<UDim2 name="Position">
+								<XS>0</XS>
+								<XO>0</XO>
+								<YS>0</YS>
+								<YO>0</YO>
+							</UDim2>
+							<float name="Rotation">0</float>
+							<bool name="Selectable">false</bool>
+							<Ref name="SelectionImageObject">null</Ref>
+							<int name="SelectionOrder">0</int>
+							<token name="Sink">0</token>
+							<UDim2 name="Size">
+								<XS>1</XS>
+								<XO>0</XO>
+								<YS>1</YS>
+								<YO>0</YO>
+							</UDim2>
+							<token name="SizeConstraint">0</token>
+							<bool name="Visible">true</bool>
+							<int name="ZIndex">1</int>
+							<bool name="AutoLocalize">true</bool>
+							<Ref name="RootLocalizationTable">null</Ref>
+							<token name="SelectionBehaviorDown">0</token>
+							<token name="SelectionBehaviorLeft">0</token>
+							<token name="SelectionBehaviorRight">0</token>
+							<token name="SelectionBehaviorUp">0</token>
+							<bool name="SelectionGroup">false</bool>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">MainFrame</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+						<Item class="Frame" referent="RBX444E5316F9034E0684E59E90D5294804">
+							<Properties>
+								<token name="Style">0</token>
+								<bool name="Active">false</bool>
+								<Vector2 name="AnchorPoint">
+									<X>0.5</X>
+									<Y>0</Y>
+								</Vector2>
+								<token name="AutomaticSize">0</token>
+								<Color3 name="BackgroundColor3">
+									<R>0.13333334</R>
+									<G>0.13333334</G>
+									<B>0.13333334</B>
+								</Color3>
+								<float name="BackgroundTransparency">0</float>
+								<Color3 name="BorderColor3">
+									<R>0</R>
+									<G>0</G>
+									<B>0</B>
+								</Color3>
+								<token name="BorderMode">0</token>
+								<int name="BorderSizePixel">0</int>
+								<bool name="ClipsDescendants">false</bool>
+								<bool name="Draggable">false</bool>
+								<bool name="Interactable">true</bool>
+								<int name="LayoutOrder">0</int>
+								<Ref name="NextSelectionDown">null</Ref>
+								<Ref name="NextSelectionLeft">null</Ref>
+								<Ref name="NextSelectionRight">null</Ref>
+								<Ref name="NextSelectionUp">null</Ref>
+								<UDim2 name="Position">
+									<XS>0.5</XS>
+									<XO>0</XO>
+									<YS>0</YS>
+									<YO>35</YO>
+								</UDim2>
+								<float name="Rotation">0</float>
+								<bool name="Selectable">false</bool>
+								<Ref name="SelectionImageObject">null</Ref>
+								<int name="SelectionOrder">0</int>
+								<token name="Sink">0</token>
+								<UDim2 name="Size">
+									<XS>1</XS>
+									<XO>-10</XO>
+									<YS>1</YS>
+									<YO>-40</YO>
+								</UDim2>
+								<token name="SizeConstraint">0</token>
+								<bool name="Visible">true</bool>
+								<int name="ZIndex">2</int>
+								<bool name="AutoLocalize">true</bool>
+								<Ref name="RootLocalizationTable">null</Ref>
+								<token name="SelectionBehaviorDown">0</token>
+								<token name="SelectionBehaviorLeft">0</token>
+								<token name="SelectionBehaviorRight">0</token>
+								<token name="SelectionBehaviorUp">0</token>
+								<bool name="SelectionGroup">false</bool>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">Main</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+							<Item class="UICorner" referent="RBX0A20592BEF4548B3934B5EF66A9D6079">
+								<Properties>
+									<UDim name="BottomLeftRadius">
+										<S>0</S>
+										<O>8</O>
+									</UDim>
+									<UDim name="BottomRightRadius">
+										<S>0</S>
+										<O>8</O>
+									</UDim>
+									<UDim name="TopLeftRadius">
+										<S>0</S>
+										<O>8</O>
+									</UDim>
+									<UDim name="TopRightRadius">
+										<S>0</S>
+										<O>8</O>
+									</UDim>
+									<BinaryString name="AttributesSerialize"></BinaryString>
+									<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+									<bool name="DefinesCapabilities">false</bool>
+									<string name="Name">UICorner</string>
+									<int64 name="SourceAssetId">-1</int64>
+									<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+								</Properties>
+							</Item>
+							<Item class="ImageLabel" referent="RBX577077C29F08409ABFE2D2AC54A3CE5B">
+								<Properties>
+									<Content name="Image"><null></null></Content>
+									<Color3 name="ImageColor3">
+										<R>1</R>
+										<G>1</G>
+										<B>1</B>
+									</Color3>
+									<Vector2 name="ImageRectOffset">
+										<X>0</X>
+										<Y>0</Y>
+									</Vector2>
+									<Vector2 name="ImageRectSize">
+										<X>0</X>
+										<Y>0</Y>
+									</Vector2>
+									<float name="ImageTransparency">0</float>
+									<token name="ResampleMode">0</token>
+									<token name="ScaleType">0</token>
+									<Rect2D name="SliceCenter">
+										<min>
+											<X>0</X>
+											<Y>0</Y>
+										</min>
+										<max>
+											<X>0</X>
+											<Y>0</Y>
+										</max>
+									</Rect2D>
+									<float name="SliceScale">1</float>
+									<UDim2 name="TileSize">
+										<XS>1</XS>
+										<XO>0</XO>
+										<YS>1</YS>
+										<YO>0</YO>
+									</UDim2>
+									<bool name="Active">false</bool>
+									<Vector2 name="AnchorPoint">
+										<X>0.5</X>
+										<Y>0.5</Y>
+									</Vector2>
+									<token name="AutomaticSize">0</token>
+									<Color3 name="BackgroundColor3">
+										<R>0.180392161</R>
+										<G>0.180392161</G>
+										<B>0.180392161</B>
+									</Color3>
+									<float name="BackgroundTransparency">0</float>
+									<Color3 name="BorderColor3">
+										<R>0</R>
+										<G>0</G>
+										<B>0</B>
+									</Color3>
+									<token name="BorderMode">0</token>
+									<int name="BorderSizePixel">0</int>
+									<bool name="ClipsDescendants">false</bool>
+									<bool name="Draggable">false</bool>
+									<bool name="Interactable">true</bool>
+									<int name="LayoutOrder">0</int>
+									<Ref name="NextSelectionDown">null</Ref>
+									<Ref name="NextSelectionLeft">null</Ref>
+									<Ref name="NextSelectionRight">null</Ref>
+									<Ref name="NextSelectionUp">null</Ref>
+									<UDim2 name="Position">
+										<XS>0.5</XS>
+										<XO>0</XO>
+										<YS>0.5</YS>
+										<YO>0</YO>
+									</UDim2>
+									<float name="Rotation">0</float>
+									<bool name="Selectable">false</bool>
+									<Ref name="SelectionImageObject">null</Ref>
+									<int name="SelectionOrder">0</int>
+									<token name="Sink">0</token>
+									<UDim2 name="Size">
+										<XS>1</XS>
+										<XO>-2</XO>
+										<YS>1</YS>
+										<YO>-2</YO>
+									</UDim2>
+									<token name="SizeConstraint">0</token>
+									<bool name="Visible">true</bool>
+									<int name="ZIndex">2</int>
+									<bool name="AutoLocalize">true</bool>
+									<Ref name="RootLocalizationTable">null</Ref>
+									<token name="SelectionBehaviorDown">0</token>
+									<token name="SelectionBehaviorLeft">0</token>
+									<token name="SelectionBehaviorRight">0</token>
+									<token name="SelectionBehaviorUp">0</token>
+									<bool name="SelectionGroup">false</bool>
+									<BinaryString name="AttributesSerialize"></BinaryString>
+									<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+									<bool name="DefinesCapabilities">false</bool>
+									<string name="Name">Frame</string>
+									<int64 name="SourceAssetId">-1</int64>
+									<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+								</Properties>
+								<Item class="UICorner" referent="RBX9B09CFC3EE3743F6A229390027900F7C">
+									<Properties>
+										<UDim name="BottomLeftRadius">
+											<S>0</S>
+											<O>8</O>
+										</UDim>
+										<UDim name="BottomRightRadius">
+											<S>0</S>
+											<O>8</O>
+										</UDim>
+										<UDim name="TopLeftRadius">
+											<S>0</S>
+											<O>8</O>
+										</UDim>
+										<UDim name="TopRightRadius">
+											<S>0</S>
+											<O>8</O>
+										</UDim>
+										<BinaryString name="AttributesSerialize"></BinaryString>
+										<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+										<bool name="DefinesCapabilities">false</bool>
+										<string name="Name">UICorner</string>
+										<int64 name="SourceAssetId">-1</int64>
+										<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+									</Properties>
+								</Item>
+							</Item>
+							<Item class="Folder" referent="RBXF6177AD3030648A98F7A911CB6EA5582">
+								<Properties>
+									<BinaryString name="AttributesSerialize"></BinaryString>
+									<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+									<bool name="DefinesCapabilities">false</bool>
+									<string name="Name">Tabs</string>
+									<int64 name="SourceAssetId">-1</int64>
+									<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+								</Properties>
+							</Item>
+						</Item>
+						<Item class="Frame" referent="RBX41EF0588EFA2419BB7C55A9ECE576B59">
+							<Properties>
+								<token name="Style">0</token>
+								<bool name="Active">false</bool>
+								<Vector2 name="AnchorPoint">
+									<X>0.5</X>
+									<Y>1</Y>
+								</Vector2>
+								<token name="AutomaticSize">0</token>
+								<Color3 name="BackgroundColor3">
+									<R>0.13333334</R>
+									<G>0.13333334</G>
+									<B>0.13333334</B>
+								</Color3>
+								<float name="BackgroundTransparency">0</float>
+								<Color3 name="BorderColor3">
+									<R>0</R>
+									<G>0</G>
+									<B>0</B>
+								</Color3>
+								<token name="BorderMode">0</token>
+								<int name="BorderSizePixel">0</int>
+								<bool name="ClipsDescendants">false</bool>
+								<bool name="Draggable">false</bool>
+								<bool name="Interactable">true</bool>
+								<int name="LayoutOrder">0</int>
+								<Ref name="NextSelectionDown">null</Ref>
+								<Ref name="NextSelectionLeft">null</Ref>
+								<Ref name="NextSelectionRight">null</Ref>
+								<Ref name="NextSelectionUp">null</Ref>
+								<UDim2 name="Position">
+									<XS>0.5</XS>
+									<XO>0</XO>
+									<YS>1</YS>
+									<YO>-11</YO>
+								</UDim2>
+								<float name="Rotation">0</float>
+								<bool name="Selectable">false</bool>
+								<Ref name="SelectionImageObject">null</Ref>
+								<int name="SelectionOrder">0</int>
+								<token name="Sink">0</token>
+								<UDim2 name="Size">
+									<XS>1</XS>
+									<XO>-22</XO>
+									<YS>0</YS>
+									<YO>20</YO>
+								</UDim2>
+								<token name="SizeConstraint">0</token>
+								<bool name="Visible">false</bool>
+								<int name="ZIndex">3</int>
+								<bool name="AutoLocalize">true</bool>
+								<Ref name="RootLocalizationTable">null</Ref>
+								<token name="SelectionBehaviorDown">0</token>
+								<token name="SelectionBehaviorLeft">0</token>
+								<token name="SelectionBehaviorRight">0</token>
+								<token name="SelectionBehaviorUp">0</token>
+								<bool name="SelectionGroup">false</bool>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">Tip</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+							<Item class="ImageLabel" referent="RBX17F58B40DB6D408F9E69CFD88407DFAA">
+								<Properties>
+									<Content name="Image"><null></null></Content>
+									<Color3 name="ImageColor3">
+										<R>1</R>
+										<G>1</G>
+										<B>1</B>
+									</Color3>
+									<Vector2 name="ImageRectOffset">
+										<X>0</X>
+										<Y>0</Y>
+									</Vector2>
+									<Vector2 name="ImageRectSize">
+										<X>0</X>
+										<Y>0</Y>
+									</Vector2>
+									<float name="ImageTransparency">0</float>
+									<token name="ResampleMode">0</token>
+									<token name="ScaleType">0</token>
+									<Rect2D name="SliceCenter">
+										<min>
+											<X>0</X>
+											<Y>0</Y>
+										</min>
+										<max>
+											<X>0</X>
+											<Y>0</Y>
+										</max>
+									</Rect2D>
+									<float name="SliceScale">1</float>
+									<UDim2 name="TileSize">
+										<XS>1</XS>
+										<XO>0</XO>
+										<YS>1</YS>
+										<YO>0</YO>
+									</UDim2>
+									<bool name="Active">false</bool>
+									<Vector2 name="AnchorPoint">
+										<X>0.5</X>
+										<Y>0.5</Y>
+									</Vector2>
+									<token name="AutomaticSize">0</token>
+									<Color3 name="BackgroundColor3">
+										<R>0.250980407</R>
+										<G>0.250980407</G>
+										<B>0.250980407</B>
+									</Color3>
+									<float name="BackgroundTransparency">0</float>
+									<Color3 name="BorderColor3">
+										<R>0</R>
+										<G>0</G>
+										<B>0</B>
+									</Color3>
+									<token name="BorderMode">0</token>
+									<int name="BorderSizePixel">0</int>
+									<bool name="ClipsDescendants">false</bool>
+									<bool name="Draggable">false</bool>
+									<bool name="Interactable">true</bool>
+									<int name="LayoutOrder">0</int>
+									<Ref name="NextSelectionDown">null</Ref>
+									<Ref name="NextSelectionLeft">null</Ref>
+									<Ref name="NextSelectionRight">null</Ref>
+									<Ref name="NextSelectionUp">null</Ref>
+									<UDim2 name="Position">
+										<XS>0.5</XS>
+										<XO>0</XO>
+										<YS>0.5</YS>
+										<YO>0</YO>
+									</UDim2>
+									<float name="Rotation">0</float>
+									<bool name="Selectable">false</bool>
+									<Ref name="SelectionImageObject">null</Ref>
+									<int name="SelectionOrder">0</int>
+									<token name="Sink">0</token>
+									<UDim2 name="Size">
+										<XS>1</XS>
+										<XO>-2</XO>
+										<YS>1</YS>
+										<YO>-2</YO>
+									</UDim2>
+									<token name="SizeConstraint">0</token>
+									<bool name="Visible">true</bool>
+									<int name="ZIndex">3</int>
+									<bool name="AutoLocalize">true</bool>
+									<Ref name="RootLocalizationTable">null</Ref>
+									<token name="SelectionBehaviorDown">0</token>
+									<token name="SelectionBehaviorLeft">0</token>
+									<token name="SelectionBehaviorRight">0</token>
+									<token name="SelectionBehaviorUp">0</token>
+									<bool name="SelectionGroup">false</bool>
+									<BinaryString name="AttributesSerialize"></BinaryString>
+									<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+									<bool name="DefinesCapabilities">false</bool>
+									<string name="Name">Frame</string>
+									<int64 name="SourceAssetId">-1</int64>
+									<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+								</Properties>
+								<Item class="TextLabel" referent="RBX9CE3EF343B3943B3B246746C635E8E80">
+									<Properties>
+										<Font name="FontFace">
+											<Family><url>rbxasset://fonts/families/SourceSansPro.json</url></Family>
+											<Weight>300</Weight>
+											<Style>Normal</Style>
+										</Font>
+										<float name="LineHeight">1</float>
+										<string name="LocalizationMatchIdentifier"></string>
+										<string name="LocalizationMatchedSourceText"></string>
+										<int name="MaxVisibleGraphemes">-1</int>
+										<string name="OpenTypeFeatures"></string>
+										<bool name="RichText">false</bool>
+										<string name="Text">Tip</string>
+										<Color3 name="TextColor3">
+											<R>1</R>
+											<G>1</G>
+											<B>1</B>
+										</Color3>
+										<token name="TextDirection">0</token>
+										<bool name="TextScaled">false</bool>
+										<float name="TextSize">15</float>
+										<Color3 name="TextStrokeColor3">
+											<R>0</R>
+											<G>0</G>
+											<B>0</B>
+										</Color3>
+										<float name="TextStrokeTransparency">0.75</float>
+										<float name="TextTransparency">0</float>
+										<token name="TextTruncate">0</token>
+										<bool name="TextWrapped">false</bool>
+										<token name="TextXAlignment">2</token>
+										<token name="TextYAlignment">0</token>
+										<bool name="Active">false</bool>
+										<Vector2 name="AnchorPoint">
+											<X>0.5</X>
+											<Y>0.5</Y>
+										</Vector2>
+										<token name="AutomaticSize">0</token>
+										<Color3 name="BackgroundColor3">
+											<R>0.180392161</R>
+											<G>0.180392161</G>
+											<B>0.180392161</B>
+										</Color3>
+										<float name="BackgroundTransparency">1</float>
+										<Color3 name="BorderColor3">
+											<R>0</R>
+											<G>0</G>
+											<B>0</B>
+										</Color3>
+										<token name="BorderMode">0</token>
+										<int name="BorderSizePixel">0</int>
+										<bool name="ClipsDescendants">false</bool>
+										<bool name="Draggable">false</bool>
+										<bool name="Interactable">true</bool>
+										<int name="LayoutOrder">0</int>
+										<Ref name="NextSelectionDown">null</Ref>
+										<Ref name="NextSelectionLeft">null</Ref>
+										<Ref name="NextSelectionRight">null</Ref>
+										<Ref name="NextSelectionUp">null</Ref>
+										<UDim2 name="Position">
+											<XS>0.5</XS>
+											<XO>0</XO>
+											<YS>0.5</YS>
+											<YO>0</YO>
+										</UDim2>
+										<float name="Rotation">0</float>
+										<bool name="Selectable">false</bool>
+										<Ref name="SelectionImageObject">null</Ref>
+										<int name="SelectionOrder">0</int>
+										<token name="Sink">0</token>
+										<UDim2 name="Size">
+											<XS>1</XS>
+											<XO>-2</XO>
+											<YS>1</YS>
+											<YO>-2</YO>
+										</UDim2>
+										<token name="SizeConstraint">0</token>
+										<bool name="Visible">true</bool>
+										<int name="ZIndex">3</int>
+										<bool name="AutoLocalize">true</bool>
+										<Ref name="RootLocalizationTable">null</Ref>
+										<token name="SelectionBehaviorDown">0</token>
+										<token name="SelectionBehaviorLeft">0</token>
+										<token name="SelectionBehaviorRight">0</token>
+										<token name="SelectionBehaviorUp">0</token>
+										<bool name="SelectionGroup">false</bool>
+										<BinaryString name="AttributesSerialize"></BinaryString>
+										<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+										<bool name="DefinesCapabilities">false</bool>
+										<string name="Name">TipText</string>
+										<int64 name="SourceAssetId">-1</int64>
+										<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+									</Properties>
+								</Item>
+								<Item class="UICorner" referent="RBX3522C7F2FABC444C84781E3984C2C02F">
+									<Properties>
+										<UDim name="BottomLeftRadius">
+											<S>0</S>
+											<O>8</O>
+										</UDim>
+										<UDim name="BottomRightRadius">
+											<S>0</S>
+											<O>8</O>
+										</UDim>
+										<UDim name="TopLeftRadius">
+											<S>0</S>
+											<O>8</O>
+										</UDim>
+										<UDim name="TopRightRadius">
+											<S>0</S>
+											<O>8</O>
+										</UDim>
+										<BinaryString name="AttributesSerialize"></BinaryString>
+										<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+										<bool name="DefinesCapabilities">false</bool>
+										<string name="Name">UICorner</string>
+										<int64 name="SourceAssetId">-1</int64>
+										<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+									</Properties>
+								</Item>
+							</Item>
+							<Item class="UICorner" referent="RBX6A69F025C98843CAB09DDE8153E1656B">
+								<Properties>
+									<UDim name="BottomLeftRadius">
+										<S>0</S>
+										<O>8</O>
+									</UDim>
+									<UDim name="BottomRightRadius">
+										<S>0</S>
+										<O>8</O>
+									</UDim>
+									<UDim name="TopLeftRadius">
+										<S>0</S>
+										<O>8</O>
+									</UDim>
+									<UDim name="TopRightRadius">
+										<S>0</S>
+										<O>8</O>
+									</UDim>
+									<BinaryString name="AttributesSerialize"></BinaryString>
+									<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+									<bool name="DefinesCapabilities">false</bool>
+									<string name="Name">UICorner</string>
+									<int64 name="SourceAssetId">-1</int64>
+									<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+								</Properties>
+							</Item>
+						</Item>
+						<Item class="Frame" referent="RBXC8C6D79916E74829A2EE56B4B69CDB7A">
+							<Properties>
+								<token name="Style">0</token>
+								<bool name="Active">false</bool>
+								<Vector2 name="AnchorPoint">
+									<X>0.5</X>
+									<Y>0</Y>
+								</Vector2>
+								<token name="AutomaticSize">0</token>
+								<Color3 name="BackgroundColor3">
+									<R>0.13333334</R>
+									<G>0.13333334</G>
+									<B>0.13333334</B>
+								</Color3>
+								<float name="BackgroundTransparency">0</float>
+								<Color3 name="BorderColor3">
+									<R>0</R>
+									<G>0</G>
+									<B>0</B>
+								</Color3>
+								<token name="BorderMode">0</token>
+								<int name="BorderSizePixel">0</int>
+								<bool name="ClipsDescendants">false</bool>
+								<bool name="Draggable">false</bool>
+								<bool name="Interactable">true</bool>
+								<int name="LayoutOrder">0</int>
+								<Ref name="NextSelectionDown">null</Ref>
+								<Ref name="NextSelectionLeft">null</Ref>
+								<Ref name="NextSelectionRight">null</Ref>
+								<Ref name="NextSelectionUp">null</Ref>
+								<UDim2 name="Position">
+									<XS>0.5</XS>
+									<XO>0</XO>
+									<YS>0</YS>
+									<YO>5</YO>
+								</UDim2>
+								<float name="Rotation">0</float>
+								<bool name="Selectable">false</bool>
+								<Ref name="SelectionImageObject">null</Ref>
+								<int name="SelectionOrder">0</int>
+								<token name="Sink">0</token>
+								<UDim2 name="Size">
+									<XS>1</XS>
+									<XO>-10</XO>
+									<YS>0</YS>
+									<YO>25</YO>
+								</UDim2>
+								<token name="SizeConstraint">0</token>
+								<bool name="Visible">true</bool>
+								<int name="ZIndex">2</int>
+								<bool name="AutoLocalize">true</bool>
+								<Ref name="RootLocalizationTable">null</Ref>
+								<token name="SelectionBehaviorDown">0</token>
+								<token name="SelectionBehaviorLeft">0</token>
+								<token name="SelectionBehaviorRight">0</token>
+								<token name="SelectionBehaviorUp">0</token>
+								<bool name="SelectionGroup">false</bool>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">Topbar</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+							<Item class="Frame" referent="RBXF18D98D20FE24CCA8587194B0844D822">
+								<Properties>
+									<token name="Style">0</token>
+									<bool name="Active">false</bool>
+									<Vector2 name="AnchorPoint">
+										<X>0.5</X>
+										<Y>0.5</Y>
+									</Vector2>
+									<token name="AutomaticSize">0</token>
+									<Color3 name="BackgroundColor3">
+										<R>0.180392161</R>
+										<G>0.180392161</G>
+										<B>0.180392161</B>
+									</Color3>
+									<float name="BackgroundTransparency">0</float>
+									<Color3 name="BorderColor3">
+										<R>1</R>
+										<G>1</G>
+										<B>1</B>
+									</Color3>
+									<token name="BorderMode">0</token>
+									<int name="BorderSizePixel">0</int>
+									<bool name="ClipsDescendants">false</bool>
+									<bool name="Draggable">false</bool>
+									<bool name="Interactable">true</bool>
+									<int name="LayoutOrder">0</int>
+									<Ref name="NextSelectionDown">null</Ref>
+									<Ref name="NextSelectionLeft">null</Ref>
+									<Ref name="NextSelectionRight">null</Ref>
+									<Ref name="NextSelectionUp">null</Ref>
+									<UDim2 name="Position">
+										<XS>0.5</XS>
+										<XO>0</XO>
+										<YS>0.5</YS>
+										<YO>0</YO>
+									</UDim2>
+									<float name="Rotation">0</float>
+									<bool name="Selectable">false</bool>
+									<Ref name="SelectionImageObject">null</Ref>
+									<int name="SelectionOrder">0</int>
+									<token name="Sink">0</token>
+									<UDim2 name="Size">
+										<XS>1</XS>
+										<XO>-2</XO>
+										<YS>1</YS>
+										<YO>-2</YO>
+									</UDim2>
+									<token name="SizeConstraint">0</token>
+									<bool name="Visible">true</bool>
+									<int name="ZIndex">2</int>
+									<bool name="AutoLocalize">true</bool>
+									<Ref name="RootLocalizationTable">null</Ref>
+									<token name="SelectionBehaviorDown">0</token>
+									<token name="SelectionBehaviorLeft">0</token>
+									<token name="SelectionBehaviorRight">0</token>
+									<token name="SelectionBehaviorUp">0</token>
+									<bool name="SelectionGroup">false</bool>
+									<BinaryString name="AttributesSerialize"></BinaryString>
+									<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+									<bool name="DefinesCapabilities">false</bool>
+									<string name="Name">Frame</string>
+									<int64 name="SourceAssetId">-1</int64>
+									<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+								</Properties>
+								<Item class="UIPadding" referent="RBXCCBBF5F0F8B246158DC7214FF54E8670">
+									<Properties>
+										<UDim name="PaddingBottom">
+											<S>0</S>
+											<O>2</O>
+										</UDim>
+										<UDim name="PaddingLeft">
+											<S>0</S>
+											<O>2</O>
+										</UDim>
+										<UDim name="PaddingRight">
+											<S>0</S>
+											<O>2</O>
+										</UDim>
+										<UDim name="PaddingTop">
+											<S>0</S>
+											<O>2</O>
+										</UDim>
+										<BinaryString name="AttributesSerialize"></BinaryString>
+										<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+										<bool name="DefinesCapabilities">false</bool>
+										<string name="Name">UIPadding</string>
+										<int64 name="SourceAssetId">-1</int64>
+										<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+									</Properties>
+								</Item>
+								<Item class="UIGridLayout" referent="RBX5AD809E69D5F40939A5450569E7CF82A">
+									<Properties>
+										<UDim2 name="CellPadding">
+											<XS>0</XS>
+											<XO>3</XO>
+											<YS>0</YS>
+											<YO>0</YO>
+										</UDim2>
+										<UDim2 name="CellSize">
+											<XS>1</XS>
+											<XO>0</XO>
+											<YS>1</YS>
+											<YO>0</YO>
+										</UDim2>
+										<int name="FillDirectionMaxCells">0</int>
+										<token name="StartCorner">0</token>
+										<token name="FillDirection">1</token>
+										<token name="HorizontalAlignment">1</token>
+										<token name="SortOrder">2</token>
+										<token name="VerticalAlignment">1</token>
+										<BinaryString name="AttributesSerialize"></BinaryString>
+										<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+										<bool name="DefinesCapabilities">false</bool>
+										<string name="Name">UIGridLayout</string>
+										<int64 name="SourceAssetId">-1</int64>
+										<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+									</Properties>
+								</Item>
+							</Item>
+						</Item>
+						<Item class="ImageButton" referent="RBX6DA169269E6244888F9900F6507B2750">
+							<Properties>
+								<Content name="HoverImage"><null></null></Content>
+								<Content name="Image"><null></null></Content>
+								<Color3 name="ImageColor3">
+									<R>1</R>
+									<G>1</G>
+									<B>1</B>
+								</Color3>
+								<Vector2 name="ImageRectOffset">
+									<X>0</X>
+									<Y>0</Y>
+								</Vector2>
+								<Vector2 name="ImageRectSize">
+									<X>0</X>
+									<Y>0</Y>
+								</Vector2>
+								<float name="ImageTransparency">0</float>
+								<Content name="PressedImage"><null></null></Content>
+								<token name="ResampleMode">0</token>
+								<token name="ScaleType">0</token>
+								<Rect2D name="SliceCenter">
+									<min>
+										<X>0</X>
+										<Y>0</Y>
+									</min>
+									<max>
+										<X>0</X>
+										<Y>0</Y>
+									</max>
+								</Rect2D>
+								<float name="SliceScale">1</float>
+								<UDim2 name="TileSize">
+									<XS>1</XS>
+									<XO>0</XO>
+									<YS>1</YS>
+									<YO>0</YO>
+								</UDim2>
+								<bool name="AutoButtonColor">false</bool>
+								<Ref name="HoverHapticEffect">null</Ref>
+								<bool name="Modal">false</bool>
+								<Ref name="PressHapticEffect">null</Ref>
+								<bool name="Selected">false</bool>
+								<token name="Style">0</token>
+								<bool name="Active">false</bool>
+								<Vector2 name="AnchorPoint">
+									<X>0</X>
+									<Y>0</Y>
+								</Vector2>
+								<token name="AutomaticSize">0</token>
+								<Color3 name="BackgroundColor3">
+									<R>0</R>
+									<G>0</G>
+									<B>0</B>
+								</Color3>
+								<float name="BackgroundTransparency">0.699999988</float>
+								<Color3 name="BorderColor3">
+									<R>0</R>
+									<G>0</G>
+									<B>0</B>
+								</Color3>
+								<token name="BorderMode">0</token>
+								<int name="BorderSizePixel">0</int>
+								<bool name="ClipsDescendants">false</bool>
+								<bool name="Draggable">false</bool>
+								<bool name="Interactable">true</bool>
+								<int name="LayoutOrder">0</int>
+								<Ref name="NextSelectionDown">null</Ref>
+								<Ref name="NextSelectionLeft">null</Ref>
+								<Ref name="NextSelectionRight">null</Ref>
+								<Ref name="NextSelectionUp">null</Ref>
+								<UDim2 name="Position">
+									<XS>0</XS>
+									<XO>0</XO>
+									<YS>0</YS>
+									<YO>0</YO>
+								</UDim2>
+								<float name="Rotation">0</float>
+								<bool name="Selectable">false</bool>
+								<Ref name="SelectionImageObject">null</Ref>
+								<int name="SelectionOrder">0</int>
+								<token name="Sink">1</token>
+								<UDim2 name="Size">
+									<XS>1</XS>
+									<XO>0</XO>
+									<YS>1</YS>
+									<YO>0</YO>
+								</UDim2>
+								<token name="SizeConstraint">0</token>
+								<bool name="Visible">false</bool>
+								<int name="ZIndex">4</int>
+								<bool name="AutoLocalize">true</bool>
+								<Ref name="RootLocalizationTable">null</Ref>
+								<token name="SelectionBehaviorDown">0</token>
+								<token name="SelectionBehaviorLeft">0</token>
+								<token name="SelectionBehaviorRight">0</token>
+								<token name="SelectionBehaviorUp">0</token>
+								<bool name="SelectionGroup">false</bool>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">Notification</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+							<Item class="Frame" referent="RBX0ADEE257BA9F4307AD288834CDF08618">
+								<Properties>
+									<token name="Style">0</token>
+									<bool name="Active">false</bool>
+									<Vector2 name="AnchorPoint">
+										<X>0.5</X>
+										<Y>0.5</Y>
+									</Vector2>
+									<token name="AutomaticSize">0</token>
+									<Color3 name="BackgroundColor3">
+										<R>0.13333334</R>
+										<G>0.13333334</G>
+										<B>0.13333334</B>
+									</Color3>
+									<float name="BackgroundTransparency">0</float>
+									<Color3 name="BorderColor3">
+										<R>0</R>
+										<G>0</G>
+										<B>0</B>
+									</Color3>
+									<token name="BorderMode">0</token>
+									<int name="BorderSizePixel">0</int>
+									<bool name="ClipsDescendants">false</bool>
+									<bool name="Draggable">false</bool>
+									<bool name="Interactable">true</bool>
+									<int name="LayoutOrder">0</int>
+									<Ref name="NextSelectionDown">null</Ref>
+									<Ref name="NextSelectionLeft">null</Ref>
+									<Ref name="NextSelectionRight">null</Ref>
+									<Ref name="NextSelectionUp">null</Ref>
+									<UDim2 name="Position">
+										<XS>0.5</XS>
+										<XO>0</XO>
+										<YS>0.5</YS>
+										<YO>0</YO>
+									</UDim2>
+									<float name="Rotation">0</float>
+									<bool name="Selectable">false</bool>
+									<Ref name="SelectionImageObject">null</Ref>
+									<int name="SelectionOrder">0</int>
+									<token name="Sink">0</token>
+									<UDim2 name="Size">
+										<XS>0.200000003</XS>
+										<XO>150</XO>
+										<YS>0.100000001</YS>
+										<YO>100</YO>
+									</UDim2>
+									<token name="SizeConstraint">0</token>
+									<bool name="Visible">true</bool>
+									<int name="ZIndex">5</int>
+									<bool name="AutoLocalize">true</bool>
+									<Ref name="RootLocalizationTable">null</Ref>
+									<token name="SelectionBehaviorDown">0</token>
+									<token name="SelectionBehaviorLeft">0</token>
+									<token name="SelectionBehaviorRight">0</token>
+									<token name="SelectionBehaviorUp">0</token>
+									<bool name="SelectionGroup">false</bool>
+									<BinaryString name="AttributesSerialize"></BinaryString>
+									<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+									<bool name="DefinesCapabilities">false</bool>
+									<string name="Name">Main</string>
+									<int64 name="SourceAssetId">-1</int64>
+									<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+								</Properties>
+								<Item class="ImageLabel" referent="RBX452BC5D38B1D415FB2246E6BF77E98B2">
+									<Properties>
+										<Content name="Image"><null></null></Content>
+										<Color3 name="ImageColor3">
+											<R>1</R>
+											<G>1</G>
+											<B>1</B>
+										</Color3>
+										<Vector2 name="ImageRectOffset">
+											<X>0</X>
+											<Y>0</Y>
+										</Vector2>
+										<Vector2 name="ImageRectSize">
+											<X>0</X>
+											<Y>0</Y>
+										</Vector2>
+										<float name="ImageTransparency">0</float>
+										<token name="ResampleMode">0</token>
+										<token name="ScaleType">0</token>
+										<Rect2D name="SliceCenter">
+											<min>
+												<X>0</X>
+												<Y>0</Y>
+											</min>
+											<max>
+												<X>0</X>
+												<Y>0</Y>
+											</max>
+										</Rect2D>
+										<float name="SliceScale">1</float>
+										<UDim2 name="TileSize">
+											<XS>1</XS>
+											<XO>0</XO>
+											<YS>1</YS>
+											<YO>0</YO>
+										</UDim2>
+										<bool name="Active">false</bool>
+										<Vector2 name="AnchorPoint">
+											<X>0.5</X>
+											<Y>0.5</Y>
+										</Vector2>
+										<token name="AutomaticSize">0</token>
+										<Color3 name="BackgroundColor3">
+											<R>0.13333334</R>
+											<G>0.13333334</G>
+											<B>0.13333334</B>
+										</Color3>
+										<float name="BackgroundTransparency">0</float>
+										<Color3 name="BorderColor3">
+											<R>0</R>
+											<G>0</G>
+											<B>0</B>
+										</Color3>
+										<token name="BorderMode">0</token>
+										<int name="BorderSizePixel">0</int>
+										<bool name="ClipsDescendants">false</bool>
+										<bool name="Draggable">false</bool>
+										<bool name="Interactable">true</bool>
+										<int name="LayoutOrder">0</int>
+										<Ref name="NextSelectionDown">null</Ref>
+										<Ref name="NextSelectionLeft">null</Ref>
+										<Ref name="NextSelectionRight">null</Ref>
+										<Ref name="NextSelectionUp">null</Ref>
+										<UDim2 name="Position">
+											<XS>0.5</XS>
+											<XO>0</XO>
+											<YS>0.5</YS>
+											<YO>0</YO>
+										</UDim2>
+										<float name="Rotation">0</float>
+										<bool name="Selectable">false</bool>
+										<Ref name="SelectionImageObject">null</Ref>
+										<int name="SelectionOrder">0</int>
+										<token name="Sink">0</token>
+										<UDim2 name="Size">
+											<XS>1</XS>
+											<XO>0</XO>
+											<YS>1</YS>
+											<YO>0</YO>
+										</UDim2>
+										<token name="SizeConstraint">0</token>
+										<bool name="Visible">true</bool>
+										<int name="ZIndex">6</int>
+										<bool name="AutoLocalize">true</bool>
+										<Ref name="RootLocalizationTable">null</Ref>
+										<token name="SelectionBehaviorDown">0</token>
+										<token name="SelectionBehaviorLeft">0</token>
+										<token name="SelectionBehaviorRight">0</token>
+										<token name="SelectionBehaviorUp">0</token>
+										<bool name="SelectionGroup">false</bool>
+										<BinaryString name="AttributesSerialize"></BinaryString>
+										<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+										<bool name="DefinesCapabilities">false</bool>
+										<string name="Name">Frame</string>
+										<int64 name="SourceAssetId">-1</int64>
+										<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+									</Properties>
+									<Item class="UICorner" referent="RBXBE57F694E3724E9BA0546FC964B9F1F5">
+										<Properties>
+											<UDim name="BottomLeftRadius">
+												<S>0</S>
+												<O>8</O>
+											</UDim>
+											<UDim name="BottomRightRadius">
+												<S>0</S>
+												<O>8</O>
+											</UDim>
+											<UDim name="TopLeftRadius">
+												<S>0</S>
+												<O>8</O>
+											</UDim>
+											<UDim name="TopRightRadius">
+												<S>0</S>
+												<O>8</O>
+											</UDim>
+											<BinaryString name="AttributesSerialize"></BinaryString>
+											<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+											<bool name="DefinesCapabilities">false</bool>
+											<string name="Name">UICorner</string>
+											<int64 name="SourceAssetId">-1</int64>
+											<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+										</Properties>
+									</Item>
+									<Item class="ImageLabel" referent="RBXF4CEFCC33D45468285AF2A341596BE91">
+										<Properties>
+											<Content name="Image"><null></null></Content>
+											<Color3 name="ImageColor3">
+												<R>1</R>
+												<G>1</G>
+												<B>1</B>
+											</Color3>
+											<Vector2 name="ImageRectOffset">
+												<X>0</X>
+												<Y>0</Y>
+											</Vector2>
+											<Vector2 name="ImageRectSize">
+												<X>0</X>
+												<Y>0</Y>
+											</Vector2>
+											<float name="ImageTransparency">0</float>
+											<token name="ResampleMode">0</token>
+											<token name="ScaleType">0</token>
+											<Rect2D name="SliceCenter">
+												<min>
+													<X>0</X>
+													<Y>0</Y>
+												</min>
+												<max>
+													<X>0</X>
+													<Y>0</Y>
+												</max>
+											</Rect2D>
+											<float name="SliceScale">1</float>
+											<UDim2 name="TileSize">
+												<XS>1</XS>
+												<XO>0</XO>
+												<YS>1</YS>
+												<YO>0</YO>
+											</UDim2>
+											<bool name="Active">false</bool>
+											<Vector2 name="AnchorPoint">
+												<X>0.5</X>
+												<Y>0.5</Y>
+											</Vector2>
+											<token name="AutomaticSize">0</token>
+											<Color3 name="BackgroundColor3">
+												<R>0.180392161</R>
+												<G>0.180392161</G>
+												<B>0.180392161</B>
+											</Color3>
+											<float name="BackgroundTransparency">0</float>
+											<Color3 name="BorderColor3">
+												<R>0</R>
+												<G>0</G>
+												<B>0</B>
+											</Color3>
+											<token name="BorderMode">0</token>
+											<int name="BorderSizePixel">0</int>
+											<bool name="ClipsDescendants">false</bool>
+											<bool name="Draggable">false</bool>
+											<bool name="Interactable">true</bool>
+											<int name="LayoutOrder">0</int>
+											<Ref name="NextSelectionDown">null</Ref>
+											<Ref name="NextSelectionLeft">null</Ref>
+											<Ref name="NextSelectionRight">null</Ref>
+											<Ref name="NextSelectionUp">null</Ref>
+											<UDim2 name="Position">
+												<XS>0.5</XS>
+												<XO>0</XO>
+												<YS>0.5</YS>
+												<YO>0</YO>
+											</UDim2>
+											<float name="Rotation">0</float>
+											<bool name="Selectable">false</bool>
+											<Ref name="SelectionImageObject">null</Ref>
+											<int name="SelectionOrder">0</int>
+											<token name="Sink">0</token>
+											<UDim2 name="Size">
+												<XS>1</XS>
+												<XO>-2</XO>
+												<YS>1</YS>
+												<YO>-2</YO>
+											</UDim2>
+											<token name="SizeConstraint">0</token>
+											<bool name="Visible">true</bool>
+											<int name="ZIndex">7</int>
+											<bool name="AutoLocalize">true</bool>
+											<Ref name="RootLocalizationTable">null</Ref>
+											<token name="SelectionBehaviorDown">0</token>
+											<token name="SelectionBehaviorLeft">0</token>
+											<token name="SelectionBehaviorRight">0</token>
+											<token name="SelectionBehaviorUp">0</token>
+											<bool name="SelectionGroup">false</bool>
+											<BinaryString name="AttributesSerialize"></BinaryString>
+											<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+											<bool name="DefinesCapabilities">false</bool>
+											<string name="Name">Frame</string>
+											<int64 name="SourceAssetId">-1</int64>
+											<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+										</Properties>
+										<Item class="UICorner" referent="RBX863DDB04250649439B55AFAC8ED4A93D">
+											<Properties>
+												<UDim name="BottomLeftRadius">
+													<S>0</S>
+													<O>8</O>
+												</UDim>
+												<UDim name="BottomRightRadius">
+													<S>0</S>
+													<O>8</O>
+												</UDim>
+												<UDim name="TopLeftRadius">
+													<S>0</S>
+													<O>8</O>
+												</UDim>
+												<UDim name="TopRightRadius">
+													<S>0</S>
+													<O>8</O>
+												</UDim>
+												<BinaryString name="AttributesSerialize"></BinaryString>
+												<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+												<bool name="DefinesCapabilities">false</bool>
+												<string name="Name">UICorner</string>
+												<int64 name="SourceAssetId">-1</int64>
+												<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+											</Properties>
+										</Item>
+										<Item class="TextLabel" referent="RBX07BB2CA8B50A41F7A0F44362E702635A">
+											<Properties>
+												<Font name="FontFace">
+													<Family><url>rbxasset://fonts/families/SourceSansPro.json</url></Family>
+													<Weight>300</Weight>
+													<Style>Normal</Style>
+												</Font>
+												<float name="LineHeight">1</float>
+												<string name="LocalizationMatchIdentifier"></string>
+												<string name="LocalizationMatchedSourceText"></string>
+												<int name="MaxVisibleGraphemes">-1</int>
+												<string name="OpenTypeFeatures"></string>
+												<bool name="RichText">false</bool>
+												<string name="Text">Notification</string>
+												<Color3 name="TextColor3">
+													<R>1</R>
+													<G>1</G>
+													<B>1</B>
+												</Color3>
+												<token name="TextDirection">0</token>
+												<bool name="TextScaled">false</bool>
+												<float name="TextSize">25</float>
+												<Color3 name="TextStrokeColor3">
+													<R>0</R>
+													<G>0</G>
+													<B>0</B>
+												</Color3>
+												<float name="TextStrokeTransparency">0.75</float>
+												<float name="TextTransparency">0</float>
+												<token name="TextTruncate">0</token>
+												<bool name="TextWrapped">false</bool>
+												<token name="TextXAlignment">2</token>
+												<token name="TextYAlignment">0</token>
+												<bool name="Active">false</bool>
+												<Vector2 name="AnchorPoint">
+													<X>0.5</X>
+													<Y>0.5</Y>
+												</Vector2>
+												<token name="AutomaticSize">0</token>
+												<Color3 name="BackgroundColor3">
+													<R>0.180392161</R>
+													<G>0.180392161</G>
+													<B>0.180392161</B>
+												</Color3>
+												<float name="BackgroundTransparency">1</float>
+												<Color3 name="BorderColor3">
+													<R>0</R>
+													<G>0</G>
+													<B>0</B>
+												</Color3>
+												<token name="BorderMode">0</token>
+												<int name="BorderSizePixel">0</int>
+												<bool name="ClipsDescendants">false</bool>
+												<bool name="Draggable">false</bool>
+												<bool name="Interactable">true</bool>
+												<int name="LayoutOrder">0</int>
+												<Ref name="NextSelectionDown">null</Ref>
+												<Ref name="NextSelectionLeft">null</Ref>
+												<Ref name="NextSelectionRight">null</Ref>
+												<Ref name="NextSelectionUp">null</Ref>
+												<UDim2 name="Position">
+													<XS>0.5</XS>
+													<XO>0</XO>
+													<YS>0.5</YS>
+													<YO>0</YO>
+												</UDim2>
+												<float name="Rotation">0</float>
+												<bool name="Selectable">false</bool>
+												<Ref name="SelectionImageObject">null</Ref>
+												<int name="SelectionOrder">0</int>
+												<token name="Sink">0</token>
+												<UDim2 name="Size">
+													<XS>1</XS>
+													<XO>-2</XO>
+													<YS>1</YS>
+													<YO>-2</YO>
+												</UDim2>
+												<token name="SizeConstraint">0</token>
+												<bool name="Visible">true</bool>
+												<int name="ZIndex">7</int>
+												<bool name="AutoLocalize">true</bool>
+												<Ref name="RootLocalizationTable">null</Ref>
+												<token name="SelectionBehaviorDown">0</token>
+												<token name="SelectionBehaviorLeft">0</token>
+												<token name="SelectionBehaviorRight">0</token>
+												<token name="SelectionBehaviorUp">0</token>
+												<bool name="SelectionGroup">false</bool>
+												<BinaryString name="AttributesSerialize"></BinaryString>
+												<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+												<bool name="DefinesCapabilities">false</bool>
+												<string name="Name">Title</string>
+												<int64 name="SourceAssetId">-1</int64>
+												<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+											</Properties>
+										</Item>
+										<Item class="TextLabel" referent="RBXCC63329E779643C688710EDFB642BAED">
+											<Properties>
+												<Font name="FontFace">
+													<Family><url>rbxasset://fonts/families/SourceSansPro.json</url></Family>
+													<Weight>300</Weight>
+													<Style>Normal</Style>
+												</Font>
+												<float name="LineHeight">1</float>
+												<string name="LocalizationMatchIdentifier"></string>
+												<string name="LocalizationMatchedSourceText"></string>
+												<int name="MaxVisibleGraphemes">-1</int>
+												<string name="OpenTypeFeatures"></string>
+												<bool name="RichText">false</bool>
+												<string name="Text">Example text</string>
+												<Color3 name="TextColor3">
+													<R>1</R>
+													<G>1</G>
+													<B>1</B>
+												</Color3>
+												<token name="TextDirection">0</token>
+												<bool name="TextScaled">false</bool>
+												<float name="TextSize">15</float>
+												<Color3 name="TextStrokeColor3">
+													<R>0</R>
+													<G>0</G>
+													<B>0</B>
+												</Color3>
+												<float name="TextStrokeTransparency">0.75</float>
+												<float name="TextTransparency">0</float>
+												<token name="TextTruncate">0</token>
+												<bool name="TextWrapped">true</bool>
+												<token name="TextXAlignment">2</token>
+												<token name="TextYAlignment">0</token>
+												<bool name="Active">false</bool>
+												<Vector2 name="AnchorPoint">
+													<X>0.5</X>
+													<Y>0</Y>
+												</Vector2>
+												<token name="AutomaticSize">0</token>
+												<Color3 name="BackgroundColor3">
+													<R>0.180392161</R>
+													<G>0.180392161</G>
+													<B>0.180392161</B>
+												</Color3>
+												<float name="BackgroundTransparency">1</float>
+												<Color3 name="BorderColor3">
+													<R>0</R>
+													<G>0</G>
+													<B>0</B>
+												</Color3>
+												<token name="BorderMode">0</token>
+												<int name="BorderSizePixel">0</int>
+												<bool name="ClipsDescendants">false</bool>
+												<bool name="Draggable">false</bool>
+												<bool name="Interactable">true</bool>
+												<int name="LayoutOrder">0</int>
+												<Ref name="NextSelectionDown">null</Ref>
+												<Ref name="NextSelectionLeft">null</Ref>
+												<Ref name="NextSelectionRight">null</Ref>
+												<Ref name="NextSelectionUp">null</Ref>
+												<UDim2 name="Position">
+													<XS>0.5</XS>
+													<XO>0</XO>
+													<YS>0</YS>
+													<YO>25</YO>
+												</UDim2>
+												<float name="Rotation">0</float>
+												<bool name="Selectable">false</bool>
+												<Ref name="SelectionImageObject">null</Ref>
+												<int name="SelectionOrder">0</int>
+												<token name="Sink">0</token>
+												<UDim2 name="Size">
+													<XS>1</XS>
+													<XO>-10</XO>
+													<YS>1</YS>
+													<YO>-55</YO>
+												</UDim2>
+												<token name="SizeConstraint">0</token>
+												<bool name="Visible">true</bool>
+												<int name="ZIndex">7</int>
+												<bool name="AutoLocalize">true</bool>
+												<Ref name="RootLocalizationTable">null</Ref>
+												<token name="SelectionBehaviorDown">0</token>
+												<token name="SelectionBehaviorLeft">0</token>
+												<token name="SelectionBehaviorRight">0</token>
+												<token name="SelectionBehaviorUp">0</token>
+												<bool name="SelectionGroup">false</bool>
+												<BinaryString name="AttributesSerialize"></BinaryString>
+												<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+												<bool name="DefinesCapabilities">false</bool>
+												<string name="Name">Description</string>
+												<int64 name="SourceAssetId">-1</int64>
+												<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+											</Properties>
+										</Item>
+										<Item class="TextButton" referent="RBX02696B8D67D44B77994705973CC36454">
+											<Properties>
+												<Font name="FontFace">
+													<Family><url>rbxasset://fonts/families/SourceSansPro.json</url></Family>
+													<Weight>300</Weight>
+													<Style>Normal</Style>
+												</Font>
+												<float name="LineHeight">1</float>
+												<string name="LocalizationMatchIdentifier"></string>
+												<string name="LocalizationMatchedSourceText"></string>
+												<int name="MaxVisibleGraphemes">-1</int>
+												<string name="OpenTypeFeatures"></string>
+												<bool name="RichText">false</bool>
+												<string name="Text">Close</string>
+												<Color3 name="TextColor3">
+													<R>1</R>
+													<G>1</G>
+													<B>1</B>
+												</Color3>
+												<token name="TextDirection">0</token>
+												<bool name="TextScaled">false</bool>
+												<float name="TextSize">15</float>
+												<Color3 name="TextStrokeColor3">
+													<R>0</R>
+													<G>0</G>
+													<B>0</B>
+												</Color3>
+												<float name="TextStrokeTransparency">0.75</float>
+												<float name="TextTransparency">0</float>
+												<token name="TextTruncate">0</token>
+												<bool name="TextWrapped">false</bool>
+												<token name="TextXAlignment">2</token>
+												<token name="TextYAlignment">1</token>
+												<bool name="AutoButtonColor">false</bool>
+												<Ref name="HoverHapticEffect">null</Ref>
+												<bool name="Modal">false</bool>
+												<Ref name="PressHapticEffect">null</Ref>
+												<bool name="Selected">false</bool>
+												<token name="Style">0</token>
+												<bool name="Active">false</bool>
+												<Vector2 name="AnchorPoint">
+													<X>0.5</X>
+													<Y>1</Y>
+												</Vector2>
+												<token name="AutomaticSize">0</token>
+												<Color3 name="BackgroundColor3">
+													<R>0.20784314</R>
+													<G>0.20784314</G>
+													<B>0.20784314</B>
+												</Color3>
+												<float name="BackgroundTransparency">0</float>
+												<Color3 name="BorderColor3">
+													<R>0.13333334</R>
+													<G>0.13333334</G>
+													<B>0.13333334</B>
+												</Color3>
+												<token name="BorderMode">0</token>
+												<int name="BorderSizePixel">1</int>
+												<bool name="ClipsDescendants">false</bool>
+												<bool name="Draggable">false</bool>
+												<bool name="Interactable">true</bool>
+												<int name="LayoutOrder">1</int>
+												<Ref name="NextSelectionDown">null</Ref>
+												<Ref name="NextSelectionLeft">null</Ref>
+												<Ref name="NextSelectionRight">null</Ref>
+												<Ref name="NextSelectionUp">null</Ref>
+												<UDim2 name="Position">
+													<XS>0.5</XS>
+													<XO>0</XO>
+													<YS>1</YS>
+													<YO>-5</YO>
+												</UDim2>
+												<float name="Rotation">0</float>
+												<bool name="Selectable">false</bool>
+												<Ref name="SelectionImageObject">null</Ref>
+												<int name="SelectionOrder">0</int>
+												<token name="Sink">1</token>
+												<UDim2 name="Size">
+													<XS>1</XS>
+													<XO>-10</XO>
+													<YS>0</YS>
+													<YO>20</YO>
+												</UDim2>
+												<token name="SizeConstraint">0</token>
+												<bool name="Visible">true</bool>
+												<int name="ZIndex">7</int>
+												<bool name="AutoLocalize">true</bool>
+												<Ref name="RootLocalizationTable">null</Ref>
+												<token name="SelectionBehaviorDown">0</token>
+												<token name="SelectionBehaviorLeft">0</token>
+												<token name="SelectionBehaviorRight">0</token>
+												<token name="SelectionBehaviorUp">0</token>
+												<bool name="SelectionGroup">false</bool>
+												<BinaryString name="AttributesSerialize"></BinaryString>
+												<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+												<bool name="DefinesCapabilities">false</bool>
+												<string name="Name">Close</string>
+												<int64 name="SourceAssetId">-1</int64>
+												<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+											</Properties>
+										</Item>
+									</Item>
+								</Item>
+								<Item class="UICorner" referent="RBX13B8F5EE7DE14AF59E532E94E8A7C253">
+									<Properties>
+										<UDim name="BottomLeftRadius">
+											<S>0</S>
+											<O>8</O>
+										</UDim>
+										<UDim name="BottomRightRadius">
+											<S>0</S>
+											<O>8</O>
+										</UDim>
+										<UDim name="TopLeftRadius">
+											<S>0</S>
+											<O>8</O>
+										</UDim>
+										<UDim name="TopRightRadius">
+											<S>0</S>
+											<O>8</O>
+										</UDim>
+										<BinaryString name="AttributesSerialize"></BinaryString>
+										<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+										<bool name="DefinesCapabilities">false</bool>
+										<string name="Name">UICorner</string>
+										<int64 name="SourceAssetId">-1</int64>
+										<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+									</Properties>
+								</Item>
+							</Item>
+						</Item>
+					</Item>
+					<Item class="Frame" referent="RBX353AA5EB9C9D49059D21C7F0ADB088C2">
+						<Properties>
+							<token name="Style">0</token>
+							<bool name="Active">false</bool>
+							<Vector2 name="AnchorPoint">
+								<X>0</X>
+								<Y>0</Y>
+							</Vector2>
+							<token name="AutomaticSize">0</token>
+							<Color3 name="BackgroundColor3">
+								<R>0.20784314</R>
+								<G>0.20784314</G>
+								<B>0.20784314</B>
+							</Color3>
+							<float name="BackgroundTransparency">0</float>
+							<Color3 name="BorderColor3">
+								<R>0.13333334</R>
+								<G>0.13333334</G>
+								<B>0.13333334</B>
+							</Color3>
+							<token name="BorderMode">0</token>
+							<int name="BorderSizePixel">1</int>
+							<bool name="ClipsDescendants">false</bool>
+							<bool name="Draggable">false</bool>
+							<bool name="Interactable">true</bool>
+							<int name="LayoutOrder">1</int>
+							<Ref name="NextSelectionDown">null</Ref>
+							<Ref name="NextSelectionLeft">null</Ref>
+							<Ref name="NextSelectionRight">null</Ref>
+							<Ref name="NextSelectionUp">null</Ref>
+							<UDim2 name="Position">
+								<XS>0</XS>
+								<XO>0</XO>
+								<YS>0</YS>
+								<YO>0</YO>
+							</UDim2>
+							<float name="Rotation">0</float>
+							<bool name="Selectable">false</bool>
+							<Ref name="SelectionImageObject">null</Ref>
+							<int name="SelectionOrder">0</int>
+							<token name="Sink">0</token>
+							<UDim2 name="Size">
+								<XS>1</XS>
+								<XO>0</XO>
+								<YS>0</YS>
+								<YO>20</YO>
+							</UDim2>
+							<token name="SizeConstraint">0</token>
+							<bool name="Visible">true</bool>
+							<int name="ZIndex">2</int>
+							<bool name="AutoLocalize">true</bool>
+							<Ref name="RootLocalizationTable">null</Ref>
+							<token name="SelectionBehaviorDown">0</token>
+							<token name="SelectionBehaviorLeft">0</token>
+							<token name="SelectionBehaviorRight">0</token>
+							<token name="SelectionBehaviorUp">0</token>
+							<bool name="SelectionGroup">false</bool>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Input</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+						<Item class="TextBox" referent="RBX10C2785991334C059707CE4EAD93C6C1">
+							<Properties>
+								<bool name="ClearTextOnFocus">false</bool>
+								<Font name="FontFace">
+									<Family><url>rbxasset://fonts/families/SourceSansPro.json</url></Family>
+									<Weight>300</Weight>
+									<Style>Normal</Style>
+								</Font>
+								<float name="LineHeight">1</float>
+								<string name="LocalizationMatchIdentifier"></string>
+								<string name="LocalizationMatchedSourceText"></string>
+								<int name="MaxVisibleGraphemes">-1</int>
+								<bool name="MultiLine">false</bool>
+								<string name="OpenTypeFeatures"></string>
+								<Color3 name="PlaceholderColor3">
+									<R>0.333333343</R>
+									<G>0.333333343</G>
+									<B>0.333333343</B>
+								</Color3>
+								<string name="PlaceholderText">Theme</string>
+								<bool name="RichText">false</bool>
+								<bool name="ShowNativeInput">true</bool>
+								<string name="Text"></string>
+								<Color3 name="TextColor3">
+									<R>1</R>
+									<G>1</G>
+									<B>1</B>
+								</Color3>
+								<token name="TextDirection">0</token>
+								<bool name="TextEditable">true</bool>
+								<bool name="TextScaled">false</bool>
+								<float name="TextSize">15</float>
+								<Color3 name="TextStrokeColor3">
+									<R>0</R>
+									<G>0</G>
+									<B>0</B>
+								</Color3>
+								<float name="TextStrokeTransparency">0.75</float>
+								<float name="TextTransparency">0</float>
+								<token name="TextTruncate">0</token>
+								<bool name="TextWrapped">false</bool>
+								<token name="TextXAlignment">0</token>
+								<token name="TextYAlignment">1</token>
+								<bool name="Active">false</bool>
+								<Vector2 name="AnchorPoint">
+									<X>0</X>
+									<Y>0.5</Y>
+								</Vector2>
+								<token name="AutomaticSize">0</token>
+								<Color3 name="BackgroundColor3">
+									<R>0.180392161</R>
+									<G>0.180392161</G>
+									<B>0.180392161</B>
+								</Color3>
+								<float name="BackgroundTransparency">1</float>
+								<Color3 name="BorderColor3">
+									<R>0.13333334</R>
+									<G>0.13333334</G>
+									<B>0.13333334</B>
+								</Color3>
+								<token name="BorderMode">0</token>
+								<int name="BorderSizePixel">1</int>
+								<bool name="ClipsDescendants">true</bool>
+								<bool name="Draggable">false</bool>
+								<bool name="Interactable">true</bool>
+								<int name="LayoutOrder">1</int>
+								<Ref name="NextSelectionDown">null</Ref>
+								<Ref name="NextSelectionLeft">null</Ref>
+								<Ref name="NextSelectionRight">null</Ref>
+								<Ref name="NextSelectionUp">null</Ref>
+								<UDim2 name="Position">
+									<XS>0</XS>
+									<XO>5</XO>
+									<YS>0.5</YS>
+									<YO>0</YO>
+								</UDim2>
+								<float name="Rotation">0</float>
+								<bool name="Selectable">false</bool>
+								<Ref name="SelectionImageObject">null</Ref>
+								<int name="SelectionOrder">0</int>
+								<token name="Sink">1</token>
+								<UDim2 name="Size">
+									<XS>1</XS>
+									<XO>-25</XO>
+									<YS>1</YS>
+									<YO>-2</YO>
+								</UDim2>
+								<token name="SizeConstraint">0</token>
+								<bool name="Visible">true</bool>
+								<int name="ZIndex">2</int>
+								<bool name="AutoLocalize">true</bool>
+								<Ref name="RootLocalizationTable">null</Ref>
+								<token name="SelectionBehaviorDown">0</token>
+								<token name="SelectionBehaviorLeft">0</token>
+								<token name="SelectionBehaviorRight">0</token>
+								<token name="SelectionBehaviorUp">0</token>
+								<bool name="SelectionGroup">false</bool>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">TextBox</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+						</Item>
+						<Item class="ImageButton" referent="RBX0DCB9832F75245A480D16EE2C86F28A6">
+							<Properties>
+								<Content name="HoverImage"><null></null></Content>
+								<Content name="Image"><url>rbxassetid://72207659330742</url></Content>
+								<Color3 name="ImageColor3">
+									<R>1</R>
+									<G>1</G>
+									<B>1</B>
+								</Color3>
+								<Vector2 name="ImageRectOffset">
+									<X>0</X>
+									<Y>0</Y>
+								</Vector2>
+								<Vector2 name="ImageRectSize">
+									<X>0</X>
+									<Y>0</Y>
+								</Vector2>
+								<float name="ImageTransparency">0</float>
+								<Content name="PressedImage"><null></null></Content>
+								<token name="ResampleMode">0</token>
+								<token name="ScaleType">0</token>
+								<Rect2D name="SliceCenter">
+									<min>
+										<X>0</X>
+										<Y>0</Y>
+									</min>
+									<max>
+										<X>0</X>
+										<Y>0</Y>
+									</max>
+								</Rect2D>
+								<float name="SliceScale">1</float>
+								<UDim2 name="TileSize">
+									<XS>1</XS>
+									<XO>0</XO>
+									<YS>1</YS>
+									<YO>0</YO>
+								</UDim2>
+								<bool name="AutoButtonColor">false</bool>
+								<Ref name="HoverHapticEffect">null</Ref>
+								<bool name="Modal">false</bool>
+								<Ref name="PressHapticEffect">null</Ref>
+								<bool name="Selected">false</bool>
+								<token name="Style">0</token>
+								<bool name="Active">true</bool>
+								<Vector2 name="AnchorPoint">
+									<X>1</X>
+									<Y>0.5</Y>
+								</Vector2>
+								<token name="AutomaticSize">0</token>
+								<Color3 name="BackgroundColor3">
+									<R>0.235294119</R>
+									<G>0.235294119</G>
+									<B>0.235294119</B>
+								</Color3>
+								<float name="BackgroundTransparency">0</float>
+								<Color3 name="BorderColor3">
+									<R>0.13333334</R>
+									<G>0.13333334</G>
+									<B>0.13333334</B>
+								</Color3>
+								<token name="BorderMode">0</token>
+								<int name="BorderSizePixel">1</int>
+								<bool name="ClipsDescendants">false</bool>
+								<bool name="Draggable">false</bool>
+								<bool name="Interactable">true</bool>
+								<int name="LayoutOrder">0</int>
+								<Ref name="NextSelectionDown">null</Ref>
+								<Ref name="NextSelectionLeft">null</Ref>
+								<Ref name="NextSelectionRight">null</Ref>
+								<Ref name="NextSelectionUp">null</Ref>
+								<UDim2 name="Position">
+									<XS>1</XS>
+									<XO>-2</XO>
+									<YS>0.5</YS>
+									<YO>0</YO>
+								</UDim2>
+								<float name="Rotation">0</float>
+								<bool name="Selectable">true</bool>
+								<Ref name="SelectionImageObject">null</Ref>
+								<int name="SelectionOrder">0</int>
+								<token name="Sink">1</token>
+								<UDim2 name="Size">
+									<XS>0</XS>
+									<XO>16</XO>
+									<YS>0</YS>
+									<YO>16</YO>
+								</UDim2>
+								<token name="SizeConstraint">0</token>
+								<bool name="Visible">true</bool>
+								<int name="ZIndex">2</int>
+								<bool name="AutoLocalize">true</bool>
+								<Ref name="RootLocalizationTable">null</Ref>
+								<token name="SelectionBehaviorDown">0</token>
+								<token name="SelectionBehaviorLeft">0</token>
+								<token name="SelectionBehaviorRight">0</token>
+								<token name="SelectionBehaviorUp">0</token>
+								<bool name="SelectionGroup">false</bool>
+								<BinaryString name="AttributesSerialize"></BinaryString>
+								<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+								<bool name="DefinesCapabilities">false</bool>
+								<string name="Name">ImageButton</string>
+								<int64 name="SourceAssetId">-1</int64>
+								<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+							</Properties>
+						</Item>
+					</Item>
+				</Item>
+			</Item>
+		</Item>
+		<Item class="StringValue" referent="RBXBEF7ACAB657B40909F39A5158A12EFBB">
+			<Properties>
+				<string name="Value">1.3.1</string>
+				<BinaryString name="AttributesSerialize"></BinaryString>
+				<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+				<bool name="DefinesCapabilities">false</bool>
+				<string name="Name">Version</string>
+				<int64 name="SourceAssetId">-1</int64>
+				<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+			</Properties>
+		</Item>
+	</Item>
+	<SharedStrings>
+		<SharedString md5="yuZpQdnvvUBOTYh1jqZ2cA=="></SharedString>
+	</SharedStrings>
+</roblox>
