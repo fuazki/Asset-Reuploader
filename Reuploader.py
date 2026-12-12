@@ -30,7 +30,7 @@ RateLimitBackoffSec = 2.0
 maxRESETerrorTRY = 5
 BackoffSec = 1.0
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 UPDATE_REPO = "fuazki/Asset-Reuploader"
 UPDATE_BRANCH = "main"
 
