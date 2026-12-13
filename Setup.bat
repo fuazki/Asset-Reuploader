@@ -95,12 +95,12 @@ try {
 
         if (-not $isolated) {
             $installer = Join-Path $env:TEMP "python-$pythonVersion-amd64.exe"
-            Write-Host "Downloading Python $pythonVersion (about 25 MB)..."
+            Write-Host "Downloading Python $pythonVersion (about 25 MB). On a slow connection this takes several minutes, please wait..."
             Get-File "https://www.python.org/ftp/python/$pythonVersion/python-$pythonVersion-amd64.exe" $installer
 
-            Write-Host "Installing Python. This can take a minute..."
+            Write-Host "Installing Python. This can take a few minutes, a progress window will open..."
             $arguments = @(
-                "/quiet",
+                "/passive",
                 "InstallAllUsers=0",
                 "TargetDir=`"$target`"",
                 "Include_launcher=0",

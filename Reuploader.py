@@ -5,7 +5,6 @@ import concurrent.futures
 import configparser
 import importlib
 import json
-import math
 import os
 import queue
 import re
@@ -26,11 +25,11 @@ try:
 except ImportError:
     requests = None
 
-ReqDelay = 0.3
-rateLimitRetryC = 8
-RateLimitBackoffSec = 2.0
-maxRESETerrorTRY = 5
-BackoffSec = 1.0
+REQUEST_DELAY = 0.3
+RATE_LIMIT_RETRIES = 8
+RATE_LIMIT_BACKOFF = 2.0
+RESET_RETRIES = 5
+RESET_BACKOFF = 1.0
 
 FAST_MODE = False
 FAST_WORKERS = 8
@@ -38,7 +37,7 @@ FAST_REQ_DELAY = 0.05
 
 
 def request_pause():
-    time.sleep(FAST_REQ_DELAY if FAST_MODE else ReqDelay)
+    time.sleep(FAST_REQ_DELAY if FAST_MODE else REQUEST_DELAY)
 
 
 VERSION = "1.2.0"
@@ -78,6 +77,27 @@ def data_path(name: str) -> str:
     return os.path.join(DATA_DIR, name)
 
 
+def user_dir() -> str:
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "AssetReuploader")
+
+
+def user_path(name: str) -> str:
+    folder = user_dir()
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, name)
+    old = os.path.join(DATA_DIR, name)
+    if not os.path.exists(path) and os.path.exists(old):
+        try:
+            shutil.move(old, path)
+        except OSError:
+            return old
+    return path
+
+
 def read_text(path: str) -> str:
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -101,7 +121,7 @@ def load_config():
 
     parser = configparser.ConfigParser()
     try:
-        parser.read(data_path(CONFIG_FILE), encoding="utf-8")
+        parser.read(user_path(CONFIG_FILE), encoding="utf-8")
         if "DEFAULT" in parser and parser["DEFAULT"].get("port"):
             config_data["port"] = parser["DEFAULT"]["port"]
         if "DEFAULT" in parser and parser["DEFAULT"].get("fast"):
@@ -109,7 +129,7 @@ def load_config():
     except Exception:
         pass
 
-    key = read_text(data_path(KEY_FILE))
+    key = read_text(user_path(KEY_FILE))
     if key:
         config_data["api_key"] = key
 
@@ -120,18 +140,18 @@ def save_config():
         "port": config_data.get("port", DEFAULT_CONFIG["port"]),
         "fast": config_data.get("fast", "0"),
     }
-    with open(data_path(CONFIG_FILE), "w", encoding="utf-8") as f:
+    with open(user_path(CONFIG_FILE), "w", encoding="utf-8") as f:
         parser.write(f)
 
 
 def save_api_key(key: str):
     config_data["api_key"] = key
-    with open(data_path(KEY_FILE), "w", encoding="utf-8") as f:
+    with open(user_path(KEY_FILE), "w", encoding="utf-8") as f:
         f.write(key.strip() + "\n")
 
 
 def save_cookie(cookie: str):
-    with open(data_path(COOKIE_FILE), "w", encoding="utf-8") as f:
+    with open(user_path(COOKIE_FILE), "w", encoding="utf-8") as f:
         f.write(cookie.strip() + "\n")
 
 
@@ -149,10 +169,10 @@ class RobloxClient:
         self.session.headers.update({
             "User-Agent": "Roblox/WinInet"
         })
-        
+
         self._quiesce_until = 0.0
         self._quiesce_lock = threading.Lock()
-        
+
         if self.cookie:
             self.authenticate()
 
@@ -184,7 +204,7 @@ class RobloxClient:
 
     def request(self, method: str, url: str, **kwargs) -> requests.Response:
         max_retries = max(
-            rateLimitRetryC, maxRESETerrorTRY
+            RATE_LIMIT_RETRIES, RESET_RETRIES
         )
         base_headers = dict(kwargs.pop("headers", {}))
 
@@ -204,7 +224,7 @@ class RobloxClient:
 
             try:
                 res = self.session.request(method, url, headers=headers, **kwargs)
-                
+
                 if res.status_code == 403 and "X-CSRF-TOKEN" in res.headers:
                     self.csrf_token = res.headers["X-CSRF-TOKEN"]
                     headers["X-CSRF-TOKEN"] = self.csrf_token
@@ -212,12 +232,12 @@ class RobloxClient:
 
                 if res.status_code == 429:
                     retry_after = res.headers.get("Retry-After")
-                    if attempt < rateLimitRetryC:
+                    if attempt < RATE_LIMIT_RETRIES:
                         try:
                             wait_time = float(retry_after) + 1.0
                         except (TypeError, ValueError):
                             wait_time = min(
-                                30.0, RateLimitBackoffSec * (2 ** (attempt - 1))
+                                30.0, RATE_LIMIT_BACKOFF * (2 ** (attempt - 1))
                             )
 
                         self.set_quiesce(wait_time)
@@ -230,7 +250,7 @@ class RobloxClient:
                 if attempt == max_retries:
                     raise e
                 if is_connection_reset(e):
-                    time.sleep(BackoffSec * attempt)
+                    time.sleep(RESET_BACKOFF * attempt)
                 else:
                     time.sleep(1.0 * attempt)
 
@@ -267,9 +287,9 @@ class RobloxClient:
         original_headers["Cookie"] = f".ROBLOSECURITY={self.cookie}"
         original_kwargs["headers"] = original_headers
 
-
         request_pause()
         return self.request(method, url, **original_kwargs)
+
 
 PLACE_ID_CACHE: Dict[str, List[int]] = {}
 PLACE_VISITS_CACHE: Dict[int, int] = {}
@@ -279,11 +299,13 @@ SMART_PLACE_LOCK = threading.Lock()
 CREATOR_LOCKS: Dict[str, threading.Lock] = {}
 CREATOR_LOCKS_GUARD = threading.Lock()
 
+
 def remember_place_popularity(place_ids: List[int], visits: int):
     safe_visits = max(0, int(visits or 0))
     for place_id in place_ids:
         if place_id > 0 and safe_visits > PLACE_VISITS_CACHE.get(place_id, -1):
             PLACE_VISITS_CACHE[place_id] = safe_visits
+
 
 def sort_places_by_popularity(place_ids: List[int]) -> List[int]:
     unique_places = []
@@ -298,6 +320,7 @@ def sort_places_by_popularity(place_ids: List[int]) -> List[int]:
         reverse=True,
     )
 
+
 def get_universe_id_from_place(client: RobloxClient, place_id: int) -> int:
     res = client.request_with_roproxy_fallback(
         "GET",
@@ -305,7 +328,8 @@ def get_universe_id_from_place(client: RobloxClient, place_id: int) -> int:
     )
     if res.status_code == 200 and len(res.json()) > 0:
         return res.json()[0]["universeId"]
-    raise Exception(f"Failed to fetch Universe ID R.I.P")
+    raise Exception("Failed to fetch Universe ID R.I.P")
+
 
 def get_universe_sub_places(client: RobloxClient, universe_id: int) -> List[int]:
     sub_places = []
@@ -336,12 +360,14 @@ def get_universe_sub_places(client: RobloxClient, universe_id: int) -> List[int]
         pass
     return sub_places
 
+
 def get_creator_places(client: RobloxClient, creator_id: int, is_group: bool, default_place_ids: List[int]) -> List[int]:
     key = f"{'Group' if is_group else 'User'}:{creator_id}"
     with CREATOR_LOCKS_GUARD:
         lock = CREATOR_LOCKS.setdefault(key, threading.Lock())
     with lock:
         return _scan_creator_places(client, creator_id, is_group, default_place_ids)
+
 
 def _scan_creator_places(client: RobloxClient, creator_id: int, is_group: bool, default_place_ids: List[int]) -> List[int]:
     if not creator_id:
@@ -420,7 +446,7 @@ def get_all_creator_place_ids(
     default_place_ids: List[int],
     asset_id: int = 0,
 ) -> List[int]:
-   
+
     if not creator_id:
         return list(default_place_ids)
 
@@ -429,7 +455,7 @@ def get_all_creator_place_ids(
     elif creator_type in ("User", 1, "1"):
         types = [False]
     else:
-       
+
         types = [False, True]
 
     places = list(default_place_ids)
@@ -470,6 +496,8 @@ def get_creator_friends(client: RobloxClient, user_id: int) -> List[int]:
             f"{type(exc).__name__}: {exc}"
         )
     return []
+
+
 def get_asset_creator_info(client: RobloxClient, asset_id: int) -> Tuple[int, bool]:
     try:
         res = client.request_with_roproxy_fallback(
@@ -505,6 +533,7 @@ def get_asset_creator_info(client: RobloxClient, asset_id: int) -> Tuple[int, bo
 
     return 0, False
 
+
 class ReuploadState:
     def __init__(self):
         self.busy = False
@@ -536,12 +565,14 @@ class ReuploadState:
             items, self.response_history = self.response_history, []
             return items
 
+
 state = ReuploadState()
+
 
 def fetch_asset_info(client: RobloxClient, asset_ids: List[int]) -> List[Dict[str, Any]]:
     if not asset_ids:
         return []
-    
+
     ids_str = ",".join(map(str, asset_ids))
     res = client.request_with_roproxy_fallback(
         "GET",
@@ -550,6 +581,7 @@ def fetch_asset_info(client: RobloxClient, asset_ids: List[int]) -> List[Dict[st
     if res.status_code == 200:
         return res.json().get("data", [])
     return []
+
 
 def get_asset_details(client: RobloxClient, asset_id: int) -> Dict[str, Any]:
 
@@ -627,7 +659,6 @@ def download_asset_bytes(
                     )
                     continue
 
-
                 raise Exception(
                     f"Asset Delivery HTTP {response.status_code}: {detail}"
                 )
@@ -663,6 +694,7 @@ def download_asset_bytes(
         + " | ".join(errors[-12:])
     )
 
+
 def upload_image(client: RobloxClient, name: str, data: bytes, group_id: int) -> int:
     return upload_open_cloud_asset(
         client=client,
@@ -673,6 +705,7 @@ def upload_image(client: RobloxClient, name: str, data: bytes, group_id: int) ->
         file_name="image.png",
         content_type="image/png",
     )
+
 
 def upload_open_cloud_asset(
     client: RobloxClient,
@@ -799,6 +832,7 @@ def upload_animation(client: RobloxClient, name: str, data: bytes, group_id: int
         content_type="model/x-rbxm",
     )
 
+
 def upload_mesh(client: RobloxClient, name: str, data: bytes, group_id: int) -> int:
     return upload_open_cloud_asset(
         client=client,
@@ -809,6 +843,7 @@ def upload_mesh(client: RobloxClient, name: str, data: bytes, group_id: int) -> 
         file_name="mesh.mesh",
         content_type="model/x-file-mesh-data",
     )
+
 
 def get_audio_file_info(data: bytes) -> Tuple[str, str]:
 
@@ -833,6 +868,7 @@ def get_audio_file_info(data: bytes) -> Tuple[str, str]:
         "Downloaded audio has an unsupported signature: "
         f"{data[:16].hex() or 'empty file'}"
     )
+
 
 def upload_sound(client: RobloxClient, name: str, data: bytes, group_id: int, universe_id: int) -> int:
     file_name, content_type = get_audio_file_info(data)
@@ -859,8 +895,9 @@ def upload_sound(client: RobloxClient, name: str, data: bytes, group_id: int, un
 
     return new_id
 
+
 def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
-    global state, SMART_PLACE_ID
+    global SMART_PLACE_ID
     asset_type = req.get("assetType")
     place_id = req.get("placeId", 0)
     creator_id = req.get("creatorId", 0)
@@ -881,7 +918,6 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
                 universe_id = get_universe_id_from_place(client, place_id)
             except Exception:
                 pass
-
 
         all_places = get_creator_places(
             client, creator_id, bool(is_group), default_place_ids
@@ -1002,11 +1038,11 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
     state.busy = False
     state.finished = False
 
+
 class ReuploaderRequestHandler(BaseHTTPRequestHandler):
     client: Optional[RobloxClient] = None
 
     def do_GET(self):
-        global state
         if self.path == "/" or self.path.startswith("/?"):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -1030,7 +1066,6 @@ class ReuploaderRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
 
     def do_POST(self):
-        global state
         if self.path == "/reupload":
             if state.busy or not state.finished:
                 self.send_response(503)
@@ -1100,6 +1135,8 @@ class Journal:
     def __init__(self, path: str):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.file = open(path, "w", encoding="utf-8")
+        self.on_activity: Callable[[str], None] = lambda text: None
+        self.on_fraction: Callable[[float], None] = lambda value: None
 
     def write(self, text: str):
         self.file.write(text)
@@ -1128,8 +1165,7 @@ def clean_env() -> Dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("_MEI", "_PYI"))}
     bundle = getattr(sys, "_MEIPASS", "")
     if bundle:
-        # The compiled app points Tcl/Tk at its temporary folder, which is
-        # deleted when the app closes. A child process must not inherit that.
+        # Tcl/Tk paths point into the temp folder that dies with this process
         for name in TCL_VARIABLES:
             env.pop(name, None)
         if "PATH" in env:
@@ -1146,7 +1182,6 @@ def clean_env() -> Dict[str, str]:
 
 
 def scrub_inherited_env():
-    """Drop Tcl paths handed down by an older compiled app."""
     if getattr(sys, "frozen", False):
         return
     for name in TCL_VARIABLES:
@@ -1154,28 +1189,54 @@ def scrub_inherited_env():
             del os.environ[name]
 
 
-def run(journal: Journal, args: List[str]):
+def run(journal: Journal, args: List[str], on_line: Optional[Callable[[str], None]] = None):
     journal.write("$ " + " ".join(args) + "\n")
-    proc = subprocess.run(
+    proc = subprocess.Popen(
         args,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         errors="replace",
         creationflags=HIDDEN,
-        env=clean_env(),
+        env={**clean_env(), "PYTHONUNBUFFERED": "1"},
     )
-    journal.write(proc.stdout + "\n")
-    if proc.returncode != 0:
+    for line in proc.stdout:
+        line = line.rstrip()
+        if not line.startswith("Progress "):
+            journal.write(line + "\n")
+        if on_line:
+            on_line(line)
+    if proc.wait() != 0:
         raise StepFailed(f"{os.path.basename(args[0])} exited with code {proc.returncode}")
 
 
-def fetch(url: str, headers: Optional[Dict[str, str]] = None) -> bytes:
+def megabytes(done: int, total: int = 0) -> str:
+    if total:
+        return f"{done / 1048576:.1f} of {total / 1048576:.1f} MB"
+    return f"{done / 1048576:.1f} MB"
+
+
+def fetch(
+    url: str,
+    headers: Optional[Dict[str, str]] = None,
+    on_progress: Optional[Callable[[int, int], None]] = None,
+) -> bytes:
     for attempt in (1, 2, 3):
         try:
             request = urllib.request.Request(url, headers={"User-Agent": APP_NAME, **(headers or {})})
             with urllib.request.urlopen(request, timeout=60) as response:
-                return response.read()
+                total = int(response.headers.get("Content-Length") or 0)
+                data = bytearray()
+                while True:
+                    chunk = response.read1(16384)
+                    if not chunk:
+                        break
+                    data += chunk
+                    if on_progress:
+                        on_progress(len(data), total)
+                if total and len(data) < total:
+                    raise OSError("the connection closed early")
+                return bytes(data)
         except OSError:
             if attempt == 3:
                 raise
@@ -1230,11 +1291,17 @@ def launch_updater() -> subprocess.Popen:
 
 def pull_source(journal: Journal) -> Optional[str]:
     staged: Dict[str, bytes] = {}
-    for name in (SCRIPT_NAME, PLUGIN_NAME):
+    for number, name in enumerate((SCRIPT_NAME, PLUGIN_NAME)):
+        def show(done: int, total: int, name=name, number=number):
+            journal.on_activity(f"Downloading {name}: {megabytes(done, total)}")
+            if total:
+                journal.on_fraction((number + done / total) / 2)
+
+        journal.on_activity(f"Connecting to GitHub for {name}")
         url = RAW_URL.format(repo=UPDATE_REPO, branch=UPDATE_BRANCH, name=name)
         journal.write(f"downloading {url}\n")
         try:
-            staged[name] = fetch(url)
+            staged[name] = fetch(url, on_progress=show)
         except OSError as e:
             raise StepFailed(f"Could not reach GitHub ({e}).")
     if b'VERSION = "' not in staged[SCRIPT_NAME]:
@@ -1253,15 +1320,53 @@ def pull_source(journal: Journal) -> Optional[str]:
     return None
 
 
+def pip_reports_progress() -> bool:
+    try:
+        from importlib.metadata import version
+        return parse_version(version("pip"))[:2] >= (24, 1)
+    except Exception:
+        return False
+
+
+def pip_watcher(journal: Journal) -> Callable[[str], None]:
+    current = ["packages"]
+    seen: List[str] = []
+
+    def watch(line: str):
+        text = line.strip()
+        progress = re.match(r"Progress (\d+) of (\d+)", text)
+        if progress:
+            done, total = int(progress.group(1)), int(progress.group(2))
+            journal.on_activity(f"Downloading {current[0]}: {megabytes(done, total)}")
+        elif text.startswith("Collecting "):
+            current[0] = re.split(r"[=<>!~;\[ ]", text[len("Collecting "):])[0]
+            seen.append(current[0])
+            journal.on_activity(f"Looking for {current[0]}")
+            journal.on_fraction(min(0.85, len(seen) / 12))
+        elif text.startswith("Downloading "):
+            size = re.search(r"\(([\d.]+ ?[kMG]B)\)$", text)
+            journal.on_activity(f"Downloading {current[0]}" + (f" ({size.group(1)})" if size else ""))
+        elif text.startswith("Installing collected"):
+            journal.on_activity("Installing the downloaded packages")
+            journal.on_fraction(0.9)
+
+    return watch
+
+
 def install_packages(journal: Journal) -> Optional[str]:
-    command = [interpreter(), "-m", "pip", "install", "--disable-pip-version-check", "--no-input", *PACKAGES]
+    command = [interpreter(), "-m", "pip", "install", "--disable-pip-version-check", "--no-input"]
+    if pip_reports_progress():
+        command += ["--progress-bar", "raw"]
+    command += PACKAGES
     for attempt in (1, 2, 3):
         try:
-            run(journal, command)
+            journal.on_activity("Checking what is needed")
+            run(journal, command, pip_watcher(journal))
             return None
         except StepFailed:
             if attempt == 3:
                 raise StepFailed("Could not download the required packages. Check your connection and try again.")
+            journal.on_activity(f"The download failed, trying again ({attempt + 1} of 3)")
             time.sleep(3)
     return None
 
@@ -1323,6 +1428,15 @@ def make_icon(journal: Journal) -> Optional[str]:
         return None
 
 
+BUILD_PHASES = [
+    ("Building Analysis", 0.1, "Reading the program"),
+    ("Looking for dynamic libraries", 0.4, "Collecting libraries"),
+    ("Building PYZ", 0.55, "Packing the program"),
+    ("Building PKG", 0.65, "Compressing"),
+    ("Building EXE", 0.9, "Writing the app"),
+]
+
+
 def build_app(journal: Journal) -> Optional[str]:
     dist = os.path.join(BUILD_DIR, "dist")
     shutil.rmtree(dist, ignore_errors=True)
@@ -1337,8 +1451,15 @@ def build_app(journal: Journal) -> Optional[str]:
         "--specpath", BUILD_DIR,
         SCRIPT_PATH,
     ]
+    def watch(line: str):
+        for marker, fraction, text in BUILD_PHASES:
+            if marker in line:
+                journal.on_activity(text)
+                journal.on_fraction(fraction)
+
     try:
-        run(journal, command)
+        journal.on_activity("Starting the compiler")
+        run(journal, command, watch)
         built = os.path.join(dist, EXE_NAME)
         if not os.path.exists(built):
             raise StepFailed("The build did not produce an app.")
@@ -1840,7 +1961,7 @@ class SetupWindow:
         self.port = int(config_data.get("port", "38073"))
         sys.stdout = sys.stderr = LogRelay(lambda line: self.events.put(("log", line)))
 
-        self.cookie = tk.StringVar(value=read_text(data_path(COOKIE_FILE)))
+        self.cookie = tk.StringVar(value=read_text(user_path(COOKIE_FILE)))
         self.api_key = tk.StringVar(value=config_data.get("api_key", ""))
         self.mode = tk.StringVar(value="smart")
         self.fast = tk.BooleanVar(value=config_data.get("fast") == "1")
@@ -1874,7 +1995,7 @@ class SetupWindow:
         page_heading(
             page,
             "Roblox account",
-            "Paste your .ROBLOSECURITY cookie. It is stored next to this program "
+            "Paste your .ROBLOSECURITY cookie. It is stored in your AppData folder "
             "and only ever sent to Roblox.",
         )
         self.cookie_field = Field(page, self.cookie)
@@ -2176,30 +2297,33 @@ class SetupWindow:
 
 
 class Progress(tk.Canvas):
-    def __init__(self, parent, parts: int):
-        super().__init__(parent, width=PROGRESS_WIDTH, height=6, bg=BG, highlightthickness=0)
-        self.parts = parts
-        self.done = 0
+    def __init__(self, parent):
+        super().__init__(parent, width=PROGRESS_WIDTH, height=8, bg=BG, highlightthickness=0)
+        self.value = 0.0
         self.busy = False
         self.phase = 0.0
         self.tick()
 
-    def set(self, done: int, busy: bool):
-        self.done = done
+    def set(self, value: float, busy: bool):
+        self.value = value
         self.busy = busy
 
     def tick(self):
-        span = PROGRESS_WIDTH / self.parts
         self.delete("all")
-        self.create_rectangle(0, 0, PROGRESS_WIDTH, 6, fill=LINE, outline="")
-        self.create_rectangle(0, 0, span * self.done, 6, fill=ACCENT, outline="")
-        if self.busy and self.done < self.parts:
-            block = span * 0.35
-            offset = (span - block) * (0.5 - 0.5 * math.cos(self.phase))
-            start = span * self.done + offset
-            self.create_rectangle(start, 0, start + block, 6, fill=ACCENT, outline="")
-        self.phase += 0.12
+        self.create_rectangle(0, 0, PROGRESS_WIDTH, 8, fill=LINE, outline="")
+        filled = PROGRESS_WIDTH * self.value
+        self.create_rectangle(0, 0, filled, 8, fill=ACCENT, outline="")
+        if self.busy:
+            block = 70
+            start = (self.phase % (PROGRESS_WIDTH + block)) - block
+            left, right = max(0, start), min(PROGRESS_WIDTH, start + block)
+            if right > left:
+                self.create_rectangle(left, 0, right, 8, fill=ACCENT_HOVER, outline="")
+        self.phase += 6
         self.after(40, self.tick)
+
+
+STEP_WEIGHTS = {"pull_source": 1.0, "install_packages": 4.0, "install_plugin": 0.3, "build_app": 4.0, "finish": 0.2}
 
 
 class InstallWindow:
@@ -2214,7 +2338,7 @@ class InstallWindow:
         root.configure(bg=BG)
         root.resizable(False, False)
         apply_icon(root)
-        place_window(root, 520, 320)
+        place_window(root, 520, 360)
 
         frame = tk.Frame(root, bg=BG)
         frame.pack(fill="both", expand=True, padx=32, pady=30)
@@ -2224,12 +2348,18 @@ class InstallWindow:
         self.detail = text_label(frame, "Preparing", 10, MUTED, wraplength=PROGRESS_WIDTH)
         self.detail.pack(fill="x", pady=(6, 0))
 
-        self.progress = Progress(frame, len(steps))
-        self.progress.pack(pady=(26, 0))
+        self.weights = [STEP_WEIGHTS.get(action.__name__, 1.0) for _, action in steps]
+        self.index = 0
+        self.fraction = 0.0
+        self.started = self.changed = time.time()
+        self.progress = Progress(frame)
+        self.progress.pack(pady=(22, 0))
         self.counter = text_label(frame, "", 9, MUTED)
         self.counter.pack(fill="x", pady=(10, 0))
+        self.activity = text_label(frame, "", 9, TEXT, wraplength=PROGRESS_WIDTH)
+        self.activity.pack(fill="x", pady=(8, 0))
         self.note = text_label(frame, "", 9, MUTED, wraplength=PROGRESS_WIDTH)
-        self.note.pack(fill="x", pady=(18, 0))
+        self.note.pack(fill="x", pady=(10, 0))
 
         self.action = Button(frame, "Working", self.on_action, width=200)
         self.action.update_state(enabled=False)
@@ -2241,6 +2371,8 @@ class InstallWindow:
     def work(self):
         journal = Journal(LOG_FILE)
         notes: List[str] = []
+        journal.on_activity = lambda text: self.events.put(("activity", text))
+        journal.on_fraction = lambda value: self.events.put(("fraction", str(value)))
         try:
             for index, (label, action) in enumerate(self.steps):
                 self.events.put(("step", str(index)))
@@ -2268,21 +2400,46 @@ class InstallWindow:
             while True:
                 kind, value = self.events.get_nowait()
                 if kind == "step":
-                    index = int(value)
-                    self.detail.configure(text=self.steps[index][0])
-                    self.counter.configure(text=f"Step {index + 1} of {len(self.steps)}")
-                    self.progress.set(index, True)
+                    self.index = int(value)
+                    self.fraction = 0.0
+                    self.changed = time.time()
+                    self.detail.configure(text=self.steps[self.index][0])
+                    self.activity.configure(text="")
+                elif kind == "activity":
+                    self.changed = time.time()
+                    self.activity.configure(text=value)
+                elif kind == "fraction":
+                    self.fraction = max(self.fraction, min(1.0, float(value)))
                 elif kind == "done":
                     self.complete(value)
                 else:
                     self.fail(value)
         except queue.Empty:
             pass
+        if not self.finished:
+            self.show_progress()
         self.root.after(100, self.poll)
+
+    def show_progress(self):
+        done = sum(self.weights[:self.index]) + self.weights[self.index] * self.fraction
+        value = done / sum(self.weights)
+        self.progress.set(value, True)
+        minutes, seconds = divmod(int(time.time() - self.started), 60)
+        self.counter.configure(
+            text=f"Step {self.index + 1} of {len(self.steps)}  \u00b7  {int(value * 100)}%  \u00b7  {minutes}:{seconds:02d} elapsed"
+        )
+        if time.time() - self.changed > 10:
+            self.note.configure(
+                text="Still working. A slow connection can make this take several minutes, "
+                "please keep this window open."
+            )
+        else:
+            self.note.configure(text="")
 
     def complete(self, note: str):
         self.finished = True
-        self.progress.set(len(self.steps), False)
+        self.progress.set(1.0, False)
+        self.activity.configure(text="")
         self.detail.configure(text="All set", fg=GOOD)
         self.counter.configure(text="")
         hint = "If Roblox Studio is open, restart it to load the plugin."
@@ -2296,7 +2453,8 @@ class InstallWindow:
 
     def fail(self, message: str):
         self.finished = True
-        self.progress.set(0, False)
+        self.progress.set(0.0, False)
+        self.activity.configure(text="")
         self.detail.configure(text="Setup could not finish", fg=BAD)
         self.counter.configure(text="")
         self.note.configure(text=f"{message}\nDetails: {LOG_FILE}", fg=BAD)
@@ -2338,7 +2496,6 @@ def report_crash():
         root.withdraw()
         messagebox.showerror("Asset Reuploader", f"Something went wrong.\n\n{details[-600:]}\nLog: {path}")
     except Exception:
-        # Tk itself is broken: still tell the user something on Windows
         if os.name == "nt":
             import ctypes
             ctypes.windll.user32.MessageBoxW(

@@ -40,7 +40,6 @@ if plugin:GetSetting("Port") == nil then
 	plugin:SetSetting("Port", 38073)
 end
 
--- search options start enabled; a saved "off" stays off
 for _, settingName in { "StrVals", "Scripts", "NumVals" } do
 	if plugin:GetSetting(settingName) == nil then
 		plugin:SetSetting(settingName, true)
@@ -1574,7 +1573,7 @@ return function(ui: UiLibrary.Ui, plugin: Plugin)
     credits.instance.Size = UDim2.new(1, 0, 0, 34)
     credits.instance.LayoutOrder = 10
     credits.instance.AutoButtonColor = false
-    themeList.instance.Size -= UDim2.fromOffset(0, 41) -- room for the credits
+    themeList.instance.Size -= UDim2.fromOffset(0, 41)
 end
 ]]></ProtectedString>
 							<string name="ScriptGuid">{1A0AE0FA-AD27-4BA9-BFE8-D303B4A7F621}</string>
