@@ -30,7 +30,7 @@ local widget = plugin:CreateDockWidgetPluginGui(
 	DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, false, true, 500, 250, 500, 250)
 )
 
-local toggleButton = toolbar:CreateButton("Toggle Gui", "Toggle gui visibility", "rbxassetid://139518452938878")
+local toggleButton = toolbar:CreateButton("Toggle Gui", "Toggle gui visibility", "rbxassetid://133571791395641")
 toggleButton.Click:Connect(function() widget.Enabled = not widget.Enabled end)
 
 widget:GetPropertyChangedSignal("Enabled"):Connect(function() toggleButton:SetActive(widget.Enabled) end)
@@ -71,6 +71,7 @@ local tabOrder = {
     "Animation",
     "Sound",
     "Mesh",
+    "Image",
     "Replace",
     "Filter",
     "Settings"
@@ -149,6 +150,8 @@ export type IdPair = {
 	oldId: number
 }
 
+local ImageProperties = require("./ImageProperties")
+
 local function setScriptIds(scriptInstance: LuaSourceContainer, idsToChange: { IdPair })
 	local source = scriptInstance.Source
 	if not source then
@@ -219,7 +222,18 @@ local function setSpecialMesh(specialMesh: SpecialMesh, oldId: number, newId: nu
 	specialMesh.MeshId = string.gsub(specialMesh.MeshId, tostring(oldId), tostring(newId))
 end
 
-local instanceIdSetters = {
+local function setImageIds(properties: { string }): (instance: any, oldId: number, newId: number) -> ()
+	return function(instance: any, oldId: number, newId: number)
+		for _, property in properties do
+			local value = instance[property]
+			if typeof(value) ~= "string" then continue end
+
+			instance[property] = string.gsub(value, tostring(oldId), tostring(newId))
+		end
+	end
+end
+
+local instanceIdSetters: { [string]: (instance: any, oldId: number, newId: number) -> () } = {
 	Animation = setAnimationId,
 	Sound = setSoundId,
 
@@ -231,6 +245,10 @@ local instanceIdSetters = {
 	MeshPart = setMeshPart,
 	SpecialMesh = setSpecialMesh,
 }
+
+for className, properties in ImageProperties do
+	instanceIdSetters[className] = setImageIds(properties)
+end
 
 return function(filteredIds: { [number]: { Instance } }, idsToChange: { IdPair })
 	local waitGroup = WaitGroup.new()
@@ -286,6 +304,8 @@ end]]></ProtectedString>
 						<Properties>
 							<Content name="LinkedSource"><null></null></Content>
 							<ProtectedString name="Source"><![CDATA[--!strict
+local ImageProperties = require("./ImageProperties")
+
 local NUMBER_ONLY_FILTER = "%d+"
 
 export type FilterOptions = {
@@ -350,6 +370,22 @@ local function getSpecialMesh(specialMesh: SpecialMesh): { [number]: { Instance 
 	return getId(specialMesh, string.match(specialMesh.MeshId, NUMBER_ONLY_FILTER))
 end
 
+local function getImageIds(properties: { string }): (instance: any) -> { [number]: { Instance } }
+	return function(instance: any): { [number]: { Instance } }
+		local idMap: { [number]: { Instance } } = {}
+		for _, property in properties do
+			local value = instance[property]
+			if typeof(value) ~= "string" then continue end
+
+			local id = tonumber(string.match(value, NUMBER_ONLY_FILTER))
+			if not id or not isValidId(id) then continue end
+
+			idMap[id] = { instance }
+		end
+		return idMap
+	end
+end
+
 local BROAD_SCAN_CLASSES: { [string]: boolean } = {
 	LocalScript = true,
 	ModuleScript = true,
@@ -371,6 +407,10 @@ local instanceIdGetters: { [string]: (instance: any) -> { [number]: { Instance }
 	MeshPart = getMeshPart,
 	SpecialMesh = getSpecialMesh,
 }
+
+for className, properties in ImageProperties do
+	instanceIdGetters[className] = getImageIds(properties)
+end
 
 local function createFilterMap(instanceFilter: { string }): { [string]: (instance: Instance) -> { [number]: { Instance } } }
 	local filterMap: { [string]: (instance: Instance) -> { [number]: { Instance } } } = {}
@@ -431,6 +471,36 @@ end
 							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
 							<bool name="DefinesCapabilities">false</bool>
 							<string name="Name">GetAssetIds</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+						<Item class="ModuleScript" referent="RBX6CCCDA0E601540AEBE1E58BBBF210581">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local ImageProperties: { [string]: { string } } = {
+	Decal = { "Texture" },
+	Texture = { "Texture" },
+	ImageLabel = { "Image" },
+	ImageButton = { "Image", "HoverImage", "PressedImage" },
+	ParticleEmitter = { "Texture" },
+	Beam = { "Texture" },
+	Trail = { "Texture" },
+	SurfaceAppearance = { "ColorMap", "NormalMap", "MetalnessMap", "RoughnessMap" },
+	Sky = { "SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp" },
+	ShirtGraphic = { "Graphic" },
+	Shirt = { "ShirtTemplate" },
+	Pants = { "PantsTemplate" },
+}
+
+return ImageProperties
+]]></ProtectedString>
+							<string name="ScriptGuid">{527EABBF-8B85-43B6-96FA-EA45A1E21F62}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">ImageProperties</string>
 							<int64 name="SourceAssetId">-1</int64>
 							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 						</Properties>
@@ -609,44 +679,6 @@ return ApiDump
 						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
 						<bool name="DefinesCapabilities">false</bool>
 						<string name="Name">ApiDump</string>
-						<int64 name="SourceAssetId">-1</int64>
-						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
-					</Properties>
-				</Item>
-				<Item class="ModuleScript" referent="RBX4BCF34F21F8649F383173176A1B5312C">
-					<Properties>
-						<Content name="LinkedSource"><null></null></Content>
-						<ProtectedString name="Source"><![CDATA[--!strict
-local AssetIdFilter = {}
-
-local getAssetIds = require("./AssetIdFilter/GetAssetIds")
-local changeIds = require("./AssetIdFilter/ChangeIds")
-
-export type FilterOptions = getAssetIds.FilterOptions
-
-function AssetIdFilter.filterInstances(filterOptions: getAssetIds.FilterOptions): { [number]: { Instance } }
-	return getAssetIds(filterOptions)
-end
-
-function AssetIdFilter.getIdArray(filteredIds: { [number]: { Instance } }): { number }
-	local idArray = {}
-	for id, _ in filteredIds do
-		table.insert(idArray, id)
-	end
-	return idArray
-end
-
-function AssetIdFilter.replaceIds(filteredIds: { [number]: { Instance } }, idsToChange: { changeIds.IdPair })
-	changeIds(filteredIds, idsToChange)
-end
-
-return AssetIdFilter
-]]></ProtectedString>
-						<string name="ScriptGuid">{A2C70574-9A13-4A83-BB79-B01EE9322DFE}</string>
-						<BinaryString name="AttributesSerialize"></BinaryString>
-						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
-						<bool name="DefinesCapabilities">false</bool>
-						<string name="Name">AssetIdFilter</string>
 						<int64 name="SourceAssetId">-1</int64>
 						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					</Properties>
@@ -955,7 +987,7 @@ local function getGameInfo(): (boolean, number, number)
 	return isGroup, creatorInfo.CreatorTargetId, placeId
 end
 
-return function(plugin: Plugin, ui: UiLibrary.Ui, filterOptions: AssetIdFilter.FilterOptions, assetType: "Animation" | "Sound" | "Mesh", placeArray: { number }?)
+return function(plugin: Plugin, ui: UiLibrary.Ui, filterOptions: AssetIdFilter.FilterOptions, assetType: "Animation" | "Sound" | "Mesh" | "Image", placeArray: { number }?)
 	if busy then
 		ui:Notify("Notification", "Plugin is busy.")
 		return
@@ -1576,6 +1608,61 @@ end
 							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
 							<bool name="DefinesCapabilities">false</bool>
 							<string name="Name">Sound</string>
+							<int64 name="SourceAssetId">-1</int64>
+							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+						</Properties>
+					</Item>
+					<Item class="ModuleScript" referent="RBX6D0C24DBDC7E403BB96B705CEEC10B63">
+						<Properties>
+							<Content name="LinkedSource"><null></null></Content>
+							<ProtectedString name="Source"><![CDATA[--!strict
+local getFilterOptions = require("../GetFilterOptions")
+local reuploadIds = require("../ReuploadIds")
+local UiLibrary = require("../../UiLibrary")
+local PlaceList = require("../PlaceList")
+local getSelectedInstances = require("../GetSelectedInstances")
+local ImageProperties = require("../AssetIdFilter/ImageProperties")
+
+local function getImageClasses(): { string }
+	local classNames = {}
+	for className in ImageProperties do
+		table.insert(classNames, className)
+	end
+	return classNames
+end
+
+return function(ui: UiLibrary.Ui, plugin: Plugin)
+	local tab = ui:CreateTab("Image")
+
+	tab:CreateButton("Reupload", function()
+		local filter = getFilterOptions(plugin, game:GetDescendants())
+		for _, className in getImageClasses() do
+			table.insert(filter.WhitelistedInstances, className)
+		end
+
+		reuploadIds(plugin, ui, filter, "Image", PlaceList.get())
+	end)
+
+	tab:CreateButton("Reupload Selected", function()
+		local whitelist = getImageClasses()
+		for _, className in { "StringValue", "NumberValue", "IntValue", "LuaSourceContainer" } do
+			table.insert(whitelist, className)
+		end
+
+		local filter = {
+			WhitelistedInstances = whitelist,
+			Instances = getSelectedInstances()
+		}
+
+		reuploadIds(plugin, ui, filter, "Image", PlaceList.get())
+	end)
+end
+]]></ProtectedString>
+							<string name="ScriptGuid">{BA2A779C-6106-4070-988F-B2D56EB35C00}</string>
+							<BinaryString name="AttributesSerialize"></BinaryString>
+							<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+							<bool name="DefinesCapabilities">false</bool>
+							<string name="Name">Image</string>
 							<int64 name="SourceAssetId">-1</int64>
 							<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 						</Properties>
@@ -5691,7 +5778,7 @@ return Tip]]></ProtectedString>
 		</Item>
 		<Item class="StringValue" referent="RBXBEF7ACAB657B40909F39A5158A12EFBB">
 			<Properties>
-				<string name="Value">1.3.1</string>
+				<string name="Value">1.4.0</string>
 				<BinaryString name="AttributesSerialize"></BinaryString>
 				<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
 				<bool name="DefinesCapabilities">false</bool>

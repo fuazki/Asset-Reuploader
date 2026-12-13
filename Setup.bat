@@ -67,6 +67,14 @@ try {
         Get-File "https://raw.githubusercontent.com/$repo/$branch/$name" (Join-Path $stuff $name)
     }
 
+    $icon = Join-Path $stuff "icon.png"
+    try {
+        Get-File "https://raw.githubusercontent.com/$repo/$branch/icon.png" $icon
+    }
+    catch {
+        Remove-Item $icon -ErrorAction SilentlyContinue
+    }
+
     if (-not (Test-Path $python)) {
         $existing = Find-Python
         $venv = Join-Path $stuff "venv"
