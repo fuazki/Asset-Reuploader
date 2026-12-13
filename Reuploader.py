@@ -40,7 +40,7 @@ def request_pause():
     time.sleep(FAST_REQ_DELAY if FAST_MODE else REQUEST_DELAY)
 
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 UPDATE_REPO = "fuazki/Asset-Reuploader"
 UPDATE_BRANCH = "main"
 
@@ -96,6 +96,67 @@ def user_path(name: str) -> str:
         except OSError:
             return old
     return path
+
+
+ERROR_LOG = os.path.join(STUFF_DIR, "errors.log")
+ERROR_DIR = os.path.join(STUFF_DIR, "errors")
+ERROR_LOCK = threading.Lock()
+TRACE = threading.local()
+
+
+def record(line: str):
+    lines = getattr(TRACE, "lines", None)
+    if lines is not None:
+        lines.append(f"{time.strftime('%H:%M:%S')}   {line}")
+
+
+def log_error(text: str):
+    with ERROR_LOCK:
+        try:
+            os.makedirs(STUFF_DIR, exist_ok=True)
+            with open(ERROR_LOG, "a", encoding="utf-8") as f:
+                f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {text}\n")
+        except OSError:
+            pass
+
+
+def save_asset_errors(asset_id: int, lines: List[str]) -> str:
+    text = f"Asset {asset_id}\n\n" + "\n".join(lines) + "\n"
+    log_error(text)
+    path = os.path.join(ERROR_DIR, f"{asset_id}.txt")
+    try:
+        os.makedirs(ERROR_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:
+        return ERROR_LOG
+    return path
+
+
+def open_file(path: str):
+    if os.name == "nt":
+        os.startfile(path)
+    else:
+        webbrowser.open("file://" + path)
+
+
+def friendly_reason(error: str) -> str:
+    text = error.lower()
+    if "is a place" in text:
+        return "Some of these IDs are places, not assets"
+    if "moderation" in text:
+        return "Roblox moderation rejected the upload"
+    if "http 401" in text or "invalid api key" in text:
+        return "Roblox rejected your cookie or API key"
+    if "upload failed: http 403" in text or "operation check failed: http 403" in text:
+        return "Your API key is not allowed to upload (403)"
+    if "http 429" in text:
+        return "Roblox is rate limiting, try again in a few minutes"
+    if "http 403" in text:
+        return "Roblox refused access to these assets (403)"
+    if "connectionerror" in text or "timeout" in text:
+        return "Could not reach Roblox, check your connection"
+    return "Open the error log to see why"
 
 
 def read_text(path: str) -> str:
@@ -543,6 +604,7 @@ class ReuploadState:
         self.response_history: List[Dict[str, int]] = []
         self.export_history: List[Dict[str, int]] = []
         self.lock = threading.Lock()
+        self.listener: Callable[[str, Any], None] = lambda kind, value: None
 
     def add_item(self, old_id: int, new_id: int):
         with self.lock:
@@ -691,7 +753,7 @@ def download_asset_bytes(
 
     raise Exception(
         f"no downloadable response found for asset {asset_id}. "
-        + " | ".join(errors[-12:])
+        + "\n".join(errors)
     )
 
 
@@ -910,6 +972,8 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
 
     print("processing assets")
     start_time = time.time()
+    stopped = ""
+    state.listener("batch_start", len(ids))
 
     try:
         universe_id = 0
@@ -928,6 +992,20 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
             all_places = sort_places_by_popularity(all_places)
 
         def reupload_one(asset_id: int, info_map: Dict[int, Dict[str, Any]]):
+            TRACE.lines = []
+            state.listener("asset_start", asset_id)
+            try:
+                error = attempt(asset_id, info_map)
+                if error:
+                    record(error)
+                    path = save_asset_errors(asset_id, TRACE.lines)
+                    state.listener("asset_done", (asset_id, False, friendly_reason("\n".join(TRACE.lines)), path))
+                else:
+                    state.listener("asset_done", (asset_id, True, "", ""))
+            finally:
+                TRACE.lines = None
+
+        def attempt(asset_id: int, info_map: Dict[int, Dict[str, Any]]) -> str:
             global SMART_PLACE_ID
             info = info_map.get(asset_id, {})
             asset_name = info.get("name", f"Asset_{asset_id}")
@@ -939,11 +1017,7 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
                 asset_name = details.get("Name") or asset_name
 
                 if details.get("AssetTypeId") == 9:
-                    print(
-                        f"asset {asset_id} failed: this ID is a place "
-                        "(AssetTypeId=9)"
-                    )
-                    return
+                    return f"asset {asset_id} failed: this ID is a place (AssetTypeId=9)"
 
                 asset_creator = details.get("Creator") or {}
                 asset_creator_id = (
@@ -1001,13 +1075,10 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
                 if new_id > 0:
                     print(f"successful {asset_id}")
                     state.add_item(asset_id, new_id)
-                else:
-                    print(f"asset {asset_id} failed: uploader returned no asset ID")
+                    return ""
+                return f"asset {asset_id} failed: uploader returned no asset ID"
             except Exception as err:
-                print(
-                    f"asset {asset_id} failed during download/upload: "
-                    f"{type(err).__name__}: {err}"
-                )
+                return f"asset {asset_id} failed during download/upload: {type(err).__name__}: {err}"
 
         pool = None
         if FAST_MODE:
@@ -1031,12 +1102,14 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
                 pool.shutdown()
 
     except Exception as e:
-        print(f"reupload task failed: {type(e).__name__}: {e}")
+        log_error(f"reupload task failed\n{traceback.format_exc()}")
+        stopped = friendly_reason(f"{type(e).__name__}: {e}")
 
     print(f"finished in {int(time.time() - start_time)}s")
 
     state.busy = False
     state.finished = False
+    state.listener("batch_end", stopped)
 
 
 class ReuploaderRequestHandler(BaseHTTPRequestHandler):
@@ -1631,6 +1704,128 @@ def page_heading(parent, title: str, subtitle: str):
     text_label(parent, subtitle, 10, MUTED, wraplength=CONTENT_WIDTH).pack(fill="x", pady=(6, 0))
 
 
+def mix(back: str, color: str, amount: float) -> str:
+    amount = max(0.0, min(1.0, amount))
+    a = [int(back[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(color[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(int(x + (y - x) * amount) for x, y in zip(a, b))
+
+
+def draw_spinner(canvas: tk.Canvas, x: float, y: float, back: str, alpha: float = 1.0):
+    box = (x - 8, y - 8, x + 8, y + 8)
+    canvas.create_oval(*box, outline=mix(back, LINE, alpha), width=3)
+    canvas.create_arc(
+        *box, start=90 - (time.time() * 360) % 360, extent=-100,
+        style="arc", outline=mix(back, ACCENT, alpha), width=3,
+    )
+
+
+ROW_HEIGHT = 33
+
+
+class AssetList(tk.Canvas):
+    def __init__(self, parent):
+        super().__init__(parent, bg=PANEL, highlightthickness=1, highlightbackground=LINE, height=100)
+        self.rows: List[Dict[str, Any]] = []
+        self.index: Dict[int, int] = {}
+        self.offset = 0.0
+        self.scroll = 0
+        self.dirty = True
+        self.bind("<Button-1>", self.click)
+        self.bind("<Motion>", self.hover)
+        self.bind("<MouseWheel>", lambda e: self.wheel(-1 if e.delta > 0 else 1))
+        self.bind("<Button-4>", lambda e: self.wheel(-1))
+        self.bind("<Button-5>", lambda e: self.wheel(1))
+        self.bind("<Configure>", lambda e: self.redraw())
+        self.tick()
+
+    def clear(self):
+        self.rows, self.index = [], {}
+        self.offset, self.scroll, self.dirty = 0.0, 0, True
+
+    def start(self, asset_id: int):
+        self.index[asset_id] = len(self.rows)
+        self.rows.append({"id": asset_id, "status": "busy", "path": "", "born": time.time()})
+        self.dirty = True
+
+    def finish(self, asset_id: int, ok: bool, path: str):
+        if asset_id in self.index:
+            self.rows[self.index[asset_id]].update(status="ok" if ok else "failed", path=path)
+            self.dirty = True
+
+    def lowest_offset(self) -> float:
+        return max(0, len(self.rows) * ROW_HEIGHT + 8 - self.winfo_height())
+
+    def wheel(self, direction: int):
+        limit = int(self.lowest_offset() // ROW_HEIGHT) + 1
+        self.scroll = max(0, min(limit, self.scroll - direction))
+        self.dirty = True
+
+    def row_at(self, y: int) -> Optional[Dict[str, Any]]:
+        number = int((y - 4 + self.offset) // ROW_HEIGHT)
+        return self.rows[number] if 0 <= number < len(self.rows) else None
+
+    def click(self, event):
+        row = self.row_at(event.y)
+        if row and row["status"] == "failed":
+            open_file(row["path"])
+
+    def hover(self, event):
+        row = self.row_at(event.y)
+        self.configure(cursor="hand2" if row and row["status"] == "failed" else "arrow")
+
+    def redraw(self):
+        self.delete("all")
+        width, height = self.winfo_width(), self.winfo_height()
+        now = time.time()
+        first = max(0, int(self.offset // ROW_HEIGHT) - 1)
+        for number in range(first, min(len(self.rows), first + height // ROW_HEIGHT + 3)):
+            row = self.rows[number]
+            born = min(1.0, (now - row["born"]) / 0.3)
+            eased = 1 - (1 - born) ** 3
+            y = 4 + number * ROW_HEIGHT + ROW_HEIGHT / 2 - self.offset + 24 * (1 - eased)
+            top_fade = (y + 2) / 20 if self.offset > 1 else 1
+            alpha = min(eased, top_fade, (height + 8 - y) / 18)
+            if alpha <= 0:
+                continue
+            asset_id, status = row["id"], row["status"]
+            text, color = {
+                "busy": (f"Fetching {asset_id}...", TEXT),
+                "ok": (f"Fetched {asset_id}", GOOD),
+                "failed": (f"Couldn't fetch {asset_id}", WARN),
+            }[status]
+            self.create_text(20, y, text=text, anchor="w", fill=mix(PANEL, color, alpha), font=(FONT, 11))
+            x = width - 26
+            if status == "busy":
+                draw_spinner(self, x, y, PANEL, alpha)
+                continue
+            fill = mix(PANEL, color, alpha)
+            self.create_oval(x - 9, y - 9, x + 9, y + 9, fill=fill, outline=fill)
+            ink = mix(PANEL, BG, alpha)
+            if status == "ok":
+                self.create_line(x - 5, y, x - 1, y + 4, x + 5, y - 4, fill=ink, width=2)
+            else:
+                self.create_line(x, y - 5, x, y + 1, fill=ink, width=3)
+                self.create_line(x, y + 4, x, y + 6, fill=ink, width=3)
+
+    def tick(self):
+        target = max(0, self.lowest_offset() - self.scroll * ROW_HEIGHT)
+        moving = abs(target - self.offset) > 0.5
+        self.offset = self.offset + (target - self.offset) * 0.3 if moving else target
+        now = time.time()
+        animating = any(r["status"] == "busy" or now - r["born"] < 0.35 for r in self.rows[-60:])
+        if self.dirty or moving or animating:
+            self.redraw()
+            self.dirty = False
+        self.after(33, self.tick)
+
+
+def time_left(seconds: float) -> str:
+    if seconds < 60:
+        return f"about {max(1, round(seconds))} sec left"
+    return f"about {round(seconds / 60)} min left"
+
+
 class LogRelay:
     def __init__(self, sink):
         self.sink = sink
@@ -1946,7 +2141,6 @@ class SetupWindow:
         "checking": ("Checking", WARN),
         "starting": ("Starting", WARN),
         "running": ("Running", GOOD),
-        "stopping": ("Stopping", WARN),
     }
 
     def __init__(self, root: tk.Tk):
@@ -1959,7 +2153,10 @@ class SetupWindow:
 
         load_config()
         self.port = int(config_data.get("port", "38073"))
-        sys.stdout = sys.stderr = LogRelay(lambda line: self.events.put(("log", line)))
+        sys.stdout = sys.stderr = LogRelay(record)
+        self.total = self.done = self.failed = 0
+        self.batch_started = 0.0
+        self.reasons: List[str] = []
 
         self.cookie = tk.StringVar(value=read_text(user_path(COOKIE_FILE)))
         self.api_key = tk.StringVar(value=config_data.get("api_key", ""))
@@ -1971,11 +2168,12 @@ class SetupWindow:
         root.resizable(False, False)
         apply_icon(root)
         root.protocol("WM_DELETE_WINDOW", self.close)
-        place_window(root, 560, 500)
+        place_window(root, 560, 540)
 
         self.stepper = Stepper(root, 4)
         self.stepper.pack(anchor="w", padx=32, pady=(28, 0))
-        self.footer = tk.Frame(root, bg=BG)
+        self.footer = tk.Frame(root, bg=BG, height=38)
+        self.footer.pack_propagate(False)
         self.footer.pack(side="bottom", fill="x", padx=32, pady=(0, 26))
         self.body = tk.Frame(root, bg=BG)
         self.body.pack(fill="both", expand=True, padx=32, pady=(26, 14))
@@ -1987,6 +2185,7 @@ class SetupWindow:
 
         self.pages = [self.cookie_page(), self.key_page(), self.mode_page(), self.run_page()]
         self.show(0)
+        state.listener = lambda kind, value: self.events.put((kind, value))
         self.poll()
         threading.Thread(target=self.look_for_update, daemon=True).start()
 
@@ -2068,26 +2267,17 @@ class SetupWindow:
         self.status = text_label(row, "", 13, weight="bold")
         self.status.pack(side="left", padx=(10, 0))
         self.address = text_label(page, "", 9, MUTED)
-        self.address.pack(fill="x", pady=(4, 14))
-
-        frame = tk.Frame(page, bg=LINE, padx=1, pady=1)
-        frame.pack(fill="both", expand=True)
-        self.log = tk.Text(
-            frame,
-            bg=PANEL,
-            fg=TEXT,
-            relief="flat",
-            highlightthickness=0,
-            font=("Consolas", 9),
-            wrap="word",
-            padx=12,
-            pady=10,
-            state="disabled",
-            cursor="arrow",
-            selectbackground=LINE,
-        )
-        self.log.tag_configure("time", foreground=MUTED)
-        self.log.pack(fill="both", expand=True)
+        self.address.pack(fill="x", pady=(4, 8))
+        self.headline = text_label(page, "Waiting for Roblox Studio", 18, weight="bold")
+        self.headline.pack(fill="x")
+        under = tk.Frame(page, bg=BG)
+        under.pack(fill="x", pady=(2, 8))
+        self.summary = text_label(under, "Press Reupload in the plugin.", 10, MUTED)
+        self.summary.pack(side="left")
+        self.log_link = text_label(under, "Open error log", 9, ACCENT, cursor="hand2")
+        self.log_link.bind("<Button-1>", lambda e: open_file(ERROR_LOG))
+        self.assets = AssetList(page)
+        self.assets.pack(fill="both", expand=True)
         return page
 
     def show(self, index: int):
@@ -2103,19 +2293,18 @@ class SetupWindow:
             self.key_field.focus()
 
     def refresh(self):
-        busy = self.phase in ("checking", "starting", "stopping")
-        if self.index == 3:
-            label = "Stop" if self.phase in ("running", "stopping") else "Start"
-        elif self.index == 2:
-            label = "Start"
-        else:
-            label = "Continue"
+        busy = self.phase in ("checking", "starting")
+        label = "Start" if self.index >= 2 else "Continue"
         self.forward.update_state(label, not busy)
+        if self.index == 3 and self.phase != "idle":
+            self.forward.pack_forget()
+        elif not self.forward.winfo_manager():
+            self.forward.pack(side="right")
 
         wants_back = self.index in (1, 2) or (self.index == 3 and self.phase == "idle")
-        if wants_back and not self.back.winfo_ismapped():
+        if wants_back and not self.back.winfo_manager():
             self.back.pack(side="left")
-        elif not wants_back and self.back.winfo_ismapped():
+        elif not wants_back and self.back.winfo_manager():
             self.back.pack_forget()
         self.back.update_state(enabled=not busy)
 
@@ -2147,8 +2336,6 @@ class SetupWindow:
             self.check_credentials()
         elif self.index == 2:
             self.start_server()
-        elif self.phase == "running":
-            self.stop_server()
         else:
             self.start_server()
 
@@ -2187,26 +2374,13 @@ class SetupWindow:
         try:
             server = HTTPServer(("127.0.0.1", self.port), ReuploaderRequestHandler)
         except OSError as e:
-            print(f"could not open port {self.port}: {e}")
-            self.events.put(("stopped", ""))
+            log_error(f"could not open port {self.port}: {e}")
+            self.events.put(("stopped", f"Port {self.port} is busy. Is the program already open?"))
             return
         self.server = server
         self.events.put(("running", ""))
         print(f"ready at localhost:{self.port}")
         server.serve_forever()
-
-    def stop_server(self):
-        server, self.server = self.server, None
-        if server is None:
-            return
-        self.set_phase("stopping")
-        threading.Thread(target=self.shutdown, args=(server,), daemon=True).start()
-
-    def shutdown(self, server: HTTPServer):
-        server.shutdown()
-        server.server_close()
-        print("stopped")
-        self.events.put(("stopped", ""))
 
     def look_for_update(self):
         try:
@@ -2259,21 +2433,53 @@ class SetupWindow:
     def update_failed(self, detail: str):
         Prompt(self.root, "The update could not start.", detail, [("OK", True, None)])
 
-    def append_log(self, line: str):
-        self.log.configure(state="normal")
-        self.log.insert("end", time.strftime("%H:%M:%S"), "time")
-        self.log.insert("end", f"   {line}\n")
-        if int(self.log.index("end-1c").split(".")[0]) > 1500:
-            self.log.delete("1.0", "400.0")
-        self.log.see("end")
-        self.log.configure(state="disabled")
+    def batch_event(self, kind: str, value: Any):
+        if kind == "batch_start":
+            self.total, self.done, self.failed = value, 0, 0
+            self.batch_started = time.time()
+            self.reasons = []
+            self.assets.clear()
+            self.log_link.pack_forget()
+        elif kind == "asset_start":
+            self.assets.start(value)
+        elif kind == "asset_done":
+            asset_id, ok, reason, path = value
+            self.assets.finish(asset_id, ok, path)
+            self.done += 1
+            if not ok:
+                self.failed += 1
+                self.reasons.append(reason)
+        self.show_counter(kind == "batch_end", value if kind == "batch_end" else "")
+
+    def show_counter(self, ended: bool, stopped: str):
+        uploaded = self.done - self.failed
+        if not ended:
+            headline = f"{self.done} / {self.total}"
+            parts = [f"{self.failed} failed"] if self.failed else []
+            if self.done:
+                spent = time.time() - self.batch_started
+                parts.append(time_left(spent / self.done * (self.total - self.done)))
+            else:
+                parts.append("estimating time left")
+            summary = "  \u00b7  ".join(parts)
+        elif uploaded:
+            headline = f"{uploaded} / {self.total} uploaded"
+            summary = stopped or (f"{self.failed} failed" if self.failed else "All done")
+        else:
+            headline = "Nothing was uploaded"
+            common = max(set(self.reasons), key=self.reasons.count) if self.reasons else ""
+            summary = stopped or common
+        self.headline.configure(text=headline)
+        self.summary.configure(text=summary)
+        if ended and (self.failed or stopped):
+            self.log_link.pack(side="right")
 
     def poll(self):
         try:
             while True:
                 kind, value = self.events.get_nowait()
-                if kind == "log":
-                    self.append_log(value)
+                if kind in ("batch_start", "asset_start", "asset_done", "batch_end"):
+                    self.batch_event(kind, value)
                 elif kind == "accepted":
                     self.set_phase("idle")
                     self.show(2)
@@ -2286,6 +2492,8 @@ class SetupWindow:
                 elif kind == "stopped":
                     self.server = None
                     self.set_phase("idle")
+                    self.headline.configure(text="Could not start")
+                    self.summary.configure(text=value)
                 elif kind == "update_found":
                     self.offer_update(value)
         except queue.Empty:
@@ -2293,37 +2501,109 @@ class SetupWindow:
         self.root.after(100, self.poll)
 
     def close(self):
-        self.root.destroy()
-
-
-class Progress(tk.Canvas):
-    def __init__(self, parent):
-        super().__init__(parent, width=PROGRESS_WIDTH, height=8, bg=BG, highlightthickness=0)
-        self.value = 0.0
-        self.busy = False
-        self.phase = 0.0
-        self.tick()
-
-    def set(self, value: float, busy: bool):
-        self.value = value
-        self.busy = busy
-
-    def tick(self):
-        self.delete("all")
-        self.create_rectangle(0, 0, PROGRESS_WIDTH, 8, fill=LINE, outline="")
-        filled = PROGRESS_WIDTH * self.value
-        self.create_rectangle(0, 0, filled, 8, fill=ACCENT, outline="")
-        if self.busy:
-            block = 70
-            start = (self.phase % (PROGRESS_WIDTH + block)) - block
-            left, right = max(0, start), min(PROGRESS_WIDTH, start + block)
-            if right > left:
-                self.create_rectangle(left, 0, right, 8, fill=ACCENT_HOVER, outline="")
-        self.phase += 6
-        self.after(40, self.tick)
+        if not state.busy:
+            self.root.destroy()
+            return
+        Prompt(
+            self.root,
+            "A reupload is still running.",
+            "Closing now stops it.",
+            [("Keep going", True, None), ("Close", False, lambda: os._exit(0))],
+        )
 
 
 STEP_WEIGHTS = {"pull_source": 1.0, "install_packages": 4.0, "install_plugin": 0.3, "build_app": 4.0, "finish": 0.2}
+STEP_GAP = 34
+PAGE_SIZE = 5
+
+
+class StepList(tk.Canvas):
+    STRIKE = 0.3
+    MOVE = 0.22
+    FADE = 0.3
+
+    def __init__(self, parent, labels: List[str]):
+        super().__init__(parent, width=PROGRESS_WIDTH, height=PAGE_SIZE * STEP_GAP, bg=BG, highlightthickness=0)
+        self.labels = labels
+        self.target = 0
+        self.shown = 0
+        self.phase = "work"
+        self.since = time.time()
+        self.failed = False
+        self.tick()
+
+    def advance(self, index: int):
+        self.target = max(self.target, index)
+
+    def settled(self) -> bool:
+        return self.shown >= len(self.labels)
+
+    def enter(self, phase: str):
+        self.phase, self.since = phase, time.time()
+
+    def tick(self):
+        spent = time.time() - self.since
+        if self.phase == "work" and self.target > self.shown:
+            self.enter("strike")
+        elif self.phase == "strike" and spent >= self.STRIKE:
+            self.shown += 1
+            if self.settled():
+                self.enter("work")
+            elif self.shown % PAGE_SIZE == 0:
+                self.enter("fade_out")
+            else:
+                self.enter("move")
+        elif self.phase == "move" and spent >= self.MOVE:
+            self.enter("work")
+        elif self.phase == "fade_out" and spent >= self.FADE:
+            self.enter("fade_in")
+        elif self.phase == "fade_in" and spent >= self.FADE:
+            self.enter("work")
+        self.redraw()
+        self.after(33, self.tick)
+
+    def redraw(self):
+        self.delete("all")
+        spent = time.time() - self.since
+        count = len(self.labels)
+        current = min(self.shown, count - 1)
+        page = current // PAGE_SIZE
+        alpha = 1.0
+        if self.phase == "fade_out":
+            page -= 1
+            alpha = 1 - spent / self.FADE
+        elif self.phase == "fade_in":
+            alpha = spent / self.FADE
+        for number in range(page * PAGE_SIZE, min(count, (page + 1) * PAGE_SIZE)):
+            y = (number % PAGE_SIZE) * STEP_GAP + STEP_GAP // 2
+            done = number < self.shown
+            active = number == self.shown
+            color = MUTED if done else TEXT if active else "#5b606b"
+            item = self.create_text(
+                0, y, text=self.labels[number], anchor="w", fill=mix(BG, color, alpha),
+                font=(FONT, 11, "bold" if active else "normal"),
+            )
+            striking = active and self.phase == "strike"
+            if done or striking:
+                left, _, right, _ = self.bbox(item)
+                amount = 1.0 if done else min(1.0, spent / self.STRIKE)
+                self.create_line(left, y + 1, left + (right - left) * amount, y + 1, fill=mix(BG, GOOD, alpha), width=2)
+            if done:
+                x = PROGRESS_WIDTH - 12
+                self.create_line(x - 7, y, x - 2, y + 5, x + 8, y - 6, fill=mix(BG, GOOD, alpha), width=3)
+        if self.settled() or self.phase in ("fade_out", "fade_in"):
+            return
+        y = (current % PAGE_SIZE) * STEP_GAP + STEP_GAP // 2
+        if self.phase == "move":
+            t = min(1.0, spent / self.MOVE)
+            y -= STEP_GAP * (1 - t * t * (3 - 2 * t))
+        x = PROGRESS_WIDTH - 12
+        if self.failed:
+            self.create_oval(x - 9, y - 9, x + 9, y + 9, fill=WARN, outline=WARN)
+            self.create_line(x, y - 5, x, y + 1, fill=BG, width=3)
+            self.create_line(x, y + 4, x, y + 6, fill=BG, width=3)
+        else:
+            draw_spinner(self, x, y, BG)
 
 
 class InstallWindow:
@@ -2338,22 +2618,22 @@ class InstallWindow:
         root.configure(bg=BG)
         root.resizable(False, False)
         apply_icon(root)
-        place_window(root, 520, 360)
+        place_window(root, 520, 470)
 
         frame = tk.Frame(root, bg=BG)
-        frame.pack(fill="both", expand=True, padx=32, pady=30)
+        frame.pack(fill="both", expand=True, padx=32, pady=26)
 
         title = "Updating" if mode == "update" else "Setting up"
-        text_label(frame, title, 18, weight="bold").pack(fill="x")
-        self.detail = text_label(frame, "Preparing", 10, MUTED, wraplength=PROGRESS_WIDTH)
-        self.detail.pack(fill="x", pady=(6, 0))
+        self.heading = text_label(frame, title, 18, weight="bold")
+        self.heading.pack(fill="x")
 
         self.weights = [STEP_WEIGHTS.get(action.__name__, 1.0) for _, action in steps]
         self.index = 0
         self.fraction = 0.0
+        self.result: Optional[str] = None
         self.started = self.changed = time.time()
-        self.progress = Progress(frame)
-        self.progress.pack(pady=(22, 0))
+        self.list = StepList(frame, [label for label, _ in steps])
+        self.list.pack(pady=(14, 0))
         self.counter = text_label(frame, "", 9, MUTED)
         self.counter.pack(fill="x", pady=(10, 0))
         self.activity = text_label(frame, "", 9, TEXT, wraplength=PROGRESS_WIDTH)
@@ -2403,7 +2683,7 @@ class InstallWindow:
                     self.index = int(value)
                     self.fraction = 0.0
                     self.changed = time.time()
-                    self.detail.configure(text=self.steps[self.index][0])
+                    self.list.advance(self.index)
                     self.activity.configure(text="")
                 elif kind == "activity":
                     self.changed = time.time()
@@ -2411,19 +2691,22 @@ class InstallWindow:
                 elif kind == "fraction":
                     self.fraction = max(self.fraction, min(1.0, float(value)))
                 elif kind == "done":
-                    self.complete(value)
+                    self.result = value
+                    self.list.advance(len(self.steps))
                 else:
                     self.fail(value)
         except queue.Empty:
             pass
         if not self.finished:
-            self.show_progress()
+            if self.result is not None and self.list.settled():
+                self.complete(self.result)
+            else:
+                self.show_progress()
         self.root.after(100, self.poll)
 
     def show_progress(self):
         done = sum(self.weights[:self.index]) + self.weights[self.index] * self.fraction
         value = done / sum(self.weights)
-        self.progress.set(value, True)
         minutes, seconds = divmod(int(time.time() - self.started), 60)
         self.counter.configure(
             text=f"Step {self.index + 1} of {len(self.steps)}  \u00b7  {int(value * 100)}%  \u00b7  {minutes}:{seconds:02d} elapsed"
@@ -2438,9 +2721,8 @@ class InstallWindow:
 
     def complete(self, note: str):
         self.finished = True
-        self.progress.set(1.0, False)
         self.activity.configure(text="")
-        self.detail.configure(text="All set", fg=GOOD)
+        self.heading.configure(text="All set", fg=GOOD)
         self.counter.configure(text="")
         hint = "If Roblox Studio is open, restart it to load the plugin."
         self.note.configure(text=f"{note} {hint}".strip())
@@ -2453,9 +2735,9 @@ class InstallWindow:
 
     def fail(self, message: str):
         self.finished = True
-        self.progress.set(0.0, False)
+        self.list.failed = True
         self.activity.configure(text="")
-        self.detail.configure(text="Setup could not finish", fg=BAD)
+        self.heading.configure(text="Update could not finish" if self.mode == "update" else "Setup could not finish", fg=BAD)
         self.counter.configure(text="")
         self.note.configure(text=f"{message}\nDetails: {LOG_FILE}", fg=BAD)
         self.action.update_state("Close", True)
