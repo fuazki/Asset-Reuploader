@@ -40,6 +40,13 @@ if plugin:GetSetting("Port") == nil then
 	plugin:SetSetting("Port", 38073)
 end
 
+-- search options start enabled; a saved "off" stays off
+for _, settingName in { "StrVals", "Scripts", "NumVals" } do
+	if plugin:GetSetting(settingName) == nil then
+		plugin:SetSetting(settingName, true)
+	end
+end
+
 local ui = UiLibrary.new(widget, plugin)
 App.init(ui, plugin)
 
@@ -1562,6 +1569,12 @@ return function(ui: UiLibrary.Ui, plugin: Plugin)
     local element = themeList.elements[currentTheme.Id]
     element.instance.BackgroundColor3 = currentTheme.SelectedColor
     element.selected = true
+
+    local credits = tab:CreateLabel("Roblox Plugin by: kartfr\nExecutable by: fuazki")
+    credits.instance.Size = UDim2.new(1, 0, 0, 34)
+    credits.instance.LayoutOrder = 10
+    credits.instance.AutoButtonColor = false
+    themeList.instance.Size -= UDim2.fromOffset(0, 41) -- room for the credits
 end
 ]]></ProtectedString>
 							<string name="ScriptGuid">{1A0AE0FA-AD27-4BA9-BFE8-D303B4A7F621}</string>
@@ -5778,7 +5791,7 @@ return Tip]]></ProtectedString>
 		</Item>
 		<Item class="StringValue" referent="RBXBEF7ACAB657B40909F39A5158A12EFBB">
 			<Properties>
-				<string name="Value">1.4.0</string>
+				<string name="Value">1.5.0</string>
 				<BinaryString name="AttributesSerialize"></BinaryString>
 				<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
 				<bool name="DefinesCapabilities">false</bool>
