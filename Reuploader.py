@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import configparser
 import importlib
 import json
@@ -26,12 +27,21 @@ except ImportError:
     requests = None
 
 ReqDelay = 0.3
-rateLimitRetryC = 6
+rateLimitRetryC = 8
 RateLimitBackoffSec = 2.0
 maxRESETerrorTRY = 5
 BackoffSec = 1.0
 
-VERSION = "1.1.0"
+FAST_MODE = False
+FAST_WORKERS = 8
+FAST_REQ_DELAY = 0.05
+
+
+def request_pause():
+    time.sleep(FAST_REQ_DELAY if FAST_MODE else ReqDelay)
+
+
+VERSION = "1.2.0"
 UPDATE_REPO = "fuazki/Asset-Reuploader"
 UPDATE_BRANCH = "main"
 
@@ -42,6 +52,7 @@ CONFIG_FILE = "config.ini"
 DEFAULT_CONFIG = {
     "port": "38073",
     "api_key": "",
+    "fast": "0",
 }
 
 config_data: Dict[str, str] = {}
@@ -93,6 +104,8 @@ def load_config():
         parser.read(data_path(CONFIG_FILE), encoding="utf-8")
         if "DEFAULT" in parser and parser["DEFAULT"].get("port"):
             config_data["port"] = parser["DEFAULT"]["port"]
+        if "DEFAULT" in parser and parser["DEFAULT"].get("fast"):
+            config_data["fast"] = parser["DEFAULT"]["fast"]
     except Exception:
         pass
 
@@ -103,7 +116,10 @@ def load_config():
 
 def save_config():
     parser = configparser.ConfigParser()
-    parser["DEFAULT"] = {"port": config_data.get("port", DEFAULT_CONFIG["port"])}
+    parser["DEFAULT"] = {
+        "port": config_data.get("port", DEFAULT_CONFIG["port"]),
+        "fast": config_data.get("fast", "0"),
+    }
     with open(data_path(CONFIG_FILE), "w", encoding="utf-8") as f:
         parser.write(f)
 
@@ -200,8 +216,8 @@ class RobloxClient:
                         try:
                             wait_time = float(retry_after) + 1.0
                         except (TypeError, ValueError):
-                            wait_time = RateLimitBackoffSec * (
-                                2 ** (attempt - 1)
+                            wait_time = min(
+                                30.0, RateLimitBackoffSec * (2 ** (attempt - 1))
                             )
 
                         self.set_quiesce(wait_time)
@@ -233,7 +249,7 @@ class RobloxClient:
 
         try:
 
-            time.sleep(ReqDelay)
+            request_pause()
             proxy_res = requests.request(
                 method,
                 proxy_url,
@@ -252,7 +268,7 @@ class RobloxClient:
         original_kwargs["headers"] = original_headers
 
 
-        time.sleep(ReqDelay)
+        request_pause()
         return self.request(method, url, **original_kwargs)
 
 PLACE_ID_CACHE: Dict[str, List[int]] = {}
@@ -260,6 +276,8 @@ PLACE_VISITS_CACHE: Dict[int, int] = {}
 SEARCH_MODE = "smart"
 SMART_PLACE_ID = 0
 SMART_PLACE_LOCK = threading.Lock()
+CREATOR_LOCKS: Dict[str, threading.Lock] = {}
+CREATOR_LOCKS_GUARD = threading.Lock()
 
 def remember_place_popularity(place_ids: List[int], visits: int):
     safe_visits = max(0, int(visits or 0))
@@ -319,6 +337,13 @@ def get_universe_sub_places(client: RobloxClient, universe_id: int) -> List[int]
     return sub_places
 
 def get_creator_places(client: RobloxClient, creator_id: int, is_group: bool, default_place_ids: List[int]) -> List[int]:
+    key = f"{'Group' if is_group else 'User'}:{creator_id}"
+    with CREATOR_LOCKS_GUARD:
+        lock = CREATOR_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        return _scan_creator_places(client, creator_id, is_group, default_place_ids)
+
+def _scan_creator_places(client: RobloxClient, creator_id: int, is_group: bool, default_place_ids: List[int]) -> List[int]:
     if not creator_id:
         return list(default_place_ids)
 
@@ -487,16 +512,18 @@ class ReuploadState:
         self.export_json = False
         self.exported_json_name = ""
         self.response_history: List[Dict[str, int]] = []
+        self.export_history: List[Dict[str, int]] = []
         self.lock = threading.Lock()
 
     def add_item(self, old_id: int, new_id: int):
         with self.lock:
             item = {"oldId": old_id, "newId": new_id}
             self.response_history.append(item)
+            self.export_history.append(item)
             if self.export_json and self.exported_json_name:
                 try:
                     with open(self.exported_json_name, "w", encoding="utf-8") as f:
-                        json.dump(self.response_history, f, indent=4)
+                        json.dump(self.export_history, f, indent=4)
                 except Exception as e:
                     print(f"history JSON write failed: {type(e).__name__}: {e}")
 
@@ -504,9 +531,10 @@ class ReuploadState:
         with self.lock:
             self.response_history = []
 
-    def get_history(self) -> List[Dict[str, int]]:
+    def drain(self) -> List[Dict[str, int]]:
         with self.lock:
-            return list(self.response_history)
+            items, self.response_history = self.response_history, []
+            return items
 
 state = ReuploadState()
 
@@ -715,8 +743,10 @@ def upload_open_cloud_asset(
         + operation_path.lstrip("/")
     )
 
-    for _ in range(60):
-        time.sleep(2)
+    delays = iter((0.5, 0.5, 1.0, 1.0) if FAST_MODE else ())
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        time.sleep(next(delays, 2.0))
         status_res = client.request(
             "GET",
             operation_url,
@@ -861,98 +891,113 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
         if SEARCH_MODE == "popular":
             all_places = sort_places_by_popularity(all_places)
 
-        chunk_size = 50
-        for i in range(0, len(ids), chunk_size):
-            chunk = ids[i:i + chunk_size]
-            assets_info = fetch_asset_info(client, chunk)
-            info_map = {item["id"]: item for item in assets_info}
+        def reupload_one(asset_id: int, info_map: Dict[int, Dict[str, Any]]):
+            global SMART_PLACE_ID
+            info = info_map.get(asset_id, {})
+            asset_name = info.get("name", f"Asset_{asset_id}")
 
-            for asset_id in chunk:
-                info = info_map.get(asset_id, {})
-                asset_name = info.get("name", f"Asset_{asset_id}")
+            print(f"fetching asset: {asset_id}")
 
-                print(f"fetching asset: {asset_id}")
+            try:
+                details = get_asset_details(client, asset_id)
+                asset_name = details.get("Name") or asset_name
 
-                try:
-                    details = get_asset_details(client, asset_id)
-                    asset_name = details.get("Name") or asset_name
-
-                    if details.get("AssetTypeId") == 9:
-                        print(
-                            f"asset {asset_id} failed: this ID is a place "
-                            "(AssetTypeId=9)"
-                        )
-                        continue
-
-                    asset_creator = details.get("Creator") or {}
-                    asset_creator_id = (
-                        asset_creator.get("CreatorTargetId")
-                        or asset_creator.get("Id")
-                        or 0
-                    )
-                    asset_creator_type = asset_creator.get("CreatorType")
-
-                    creator_places = get_all_creator_place_ids(
-                        client,
-                        asset_creator_id,
-                        asset_creator_type,
-                        default_place_ids,
-                        asset_id,
-                    )
-                    search_places = list(all_places)
-                    for candidate in creator_places:
-                        if candidate not in search_places:
-                            search_places.append(candidate)
-                    if SEARCH_MODE == "popular":
-                        search_places = sort_places_by_popularity(search_places)
-
-                    with SMART_PLACE_LOCK:
-                        preferred_place_id = SMART_PLACE_ID
-
-                    asset_bytes, accepted_place_id = download_asset_bytes(
-                        client,
-                        asset_id,
-                        search_places,
-                        deep_search=deep_search,
-                        creator_id=asset_creator_id,
-                        creator_type=asset_creator_type,
-                        preferred_place_id=preferred_place_id,
-                    )
-                    if SEARCH_MODE == "smart" and accepted_place_id > 0:
-                        with SMART_PLACE_LOCK:
-                            if SMART_PLACE_ID == 0:
-                                SMART_PLACE_ID = accepted_place_id
-                                print(
-                                    f"smart mode learned placeId={accepted_place_id}"
-                                )
-                    group_id = creator_id if is_group else 0
-
-                    new_id = 0
-                    if asset_type == "Image":
-                        new_id = upload_image(client, asset_name, asset_bytes, group_id)
-                    elif asset_type == "Animation":
-                        new_id = upload_animation(client, asset_name, asset_bytes, group_id)
-                    elif asset_type == "Mesh":
-                        new_id = upload_mesh(client, asset_name, asset_bytes, group_id)
-                    elif asset_type == "Sound":
-                        new_id = upload_sound(client, asset_name, asset_bytes, group_id, universe_id)
-
-                    if new_id > 0:
-                        print(f"successful {asset_id}")
-                        state.add_item(asset_id, new_id)
-                    else:
-                        print(f"asset {asset_id} failed: uploader returned no asset ID")
-                except Exception as err:
+                if details.get("AssetTypeId") == 9:
                     print(
-                        f"asset {asset_id} failed during download/upload: "
-                        f"{type(err).__name__}: {err}"
+                        f"asset {asset_id} failed: this ID is a place "
+                        "(AssetTypeId=9)"
                     )
+                    return
+
+                asset_creator = details.get("Creator") or {}
+                asset_creator_id = (
+                    asset_creator.get("CreatorTargetId")
+                    or asset_creator.get("Id")
+                    or 0
+                )
+                asset_creator_type = asset_creator.get("CreatorType")
+
+                creator_places = get_all_creator_place_ids(
+                    client,
+                    asset_creator_id,
+                    asset_creator_type,
+                    default_place_ids,
+                    asset_id,
+                )
+                search_places = list(all_places)
+                for candidate in creator_places:
+                    if candidate not in search_places:
+                        search_places.append(candidate)
+                if SEARCH_MODE == "popular":
+                    search_places = sort_places_by_popularity(search_places)
+
+                with SMART_PLACE_LOCK:
+                    preferred_place_id = SMART_PLACE_ID
+
+                asset_bytes, accepted_place_id = download_asset_bytes(
+                    client,
+                    asset_id,
+                    search_places,
+                    deep_search=deep_search,
+                    creator_id=asset_creator_id,
+                    creator_type=asset_creator_type,
+                    preferred_place_id=preferred_place_id,
+                )
+                if SEARCH_MODE == "smart" and accepted_place_id > 0:
+                    with SMART_PLACE_LOCK:
+                        if SMART_PLACE_ID == 0:
+                            SMART_PLACE_ID = accepted_place_id
+                            print(
+                                f"smart mode learned placeId={accepted_place_id}"
+                            )
+                group_id = creator_id if is_group else 0
+
+                new_id = 0
+                if asset_type == "Image":
+                    new_id = upload_image(client, asset_name, asset_bytes, group_id)
+                elif asset_type == "Animation":
+                    new_id = upload_animation(client, asset_name, asset_bytes, group_id)
+                elif asset_type == "Mesh":
+                    new_id = upload_mesh(client, asset_name, asset_bytes, group_id)
+                elif asset_type == "Sound":
+                    new_id = upload_sound(client, asset_name, asset_bytes, group_id, universe_id)
+
+                if new_id > 0:
+                    print(f"successful {asset_id}")
+                    state.add_item(asset_id, new_id)
+                else:
+                    print(f"asset {asset_id} failed: uploader returned no asset ID")
+            except Exception as err:
+                print(
+                    f"asset {asset_id} failed during download/upload: "
+                    f"{type(err).__name__}: {err}"
+                )
+
+        pool = None
+        if FAST_MODE:
+            print(f"fast mode: {FAST_WORKERS} assets at a time")
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=FAST_WORKERS)
+
+        try:
+            chunk_size = 50
+            for i in range(0, len(ids), chunk_size):
+                chunk = ids[i:i + chunk_size]
+                assets_info = fetch_asset_info(client, chunk)
+                info_map = {item["id"]: item for item in assets_info}
+
+                if pool:
+                    list(pool.map(lambda asset_id: reupload_one(asset_id, info_map), chunk))
+                else:
+                    for asset_id in chunk:
+                        reupload_one(asset_id, info_map)
+        finally:
+            if pool:
+                pool.shutdown()
 
     except Exception as e:
         print(f"reupload task failed: {type(e).__name__}: {e}")
 
-    duration = int(time.time() - start_time)
-    print("finished")
+    print(f"finished in {int(time.time() - start_time)}s")
 
     state.busy = False
     state.finished = False
@@ -967,8 +1012,9 @@ class ReuploaderRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
 
-            history = state.get_history()
-            if len(history) == 0 and not state.busy:
+            busy = state.busy
+            history = state.drain()
+            if len(history) == 0 and not busy:
                 if not state.finished:
                     state.finished = True
                     state.busy = False
@@ -979,7 +1025,6 @@ class ReuploaderRequestHandler(BaseHTTPRequestHandler):
                     return
 
             self.wfile.write(json.dumps(history).encode("utf-8"))
-            state.clear()
         else:
             self.send_response(404)
             self.end_headers()
@@ -1008,7 +1053,8 @@ class ReuploaderRequestHandler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
 
-            state.export_json = req.get("exportJSON", False)
+            state.export_json = bool(req.get("exportJson", req.get("exportJSON", False)))
+            state.export_history = []
             if state.export_json:
                 t_str = time.strftime("%Y-%m-%d_%H-%M-%S")
                 os.makedirs(EXPORT_DIR, exist_ok=True)
@@ -1074,8 +1120,38 @@ def windowed_interpreter() -> str:
     return sys.executable
 
 
+TCL_VARIABLES = ("TCL_LIBRARY", "TK_LIBRARY", "TIX_LIBRARY", "TCLLIBPATH")
+READY_FILE = os.path.join(DATA_DIR, "updater.ready")
+
+
 def clean_env() -> Dict[str, str]:
-    return {k: v for k, v in os.environ.items() if not k.startswith(("_MEI", "_PYI"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_MEI", "_PYI"))}
+    bundle = getattr(sys, "_MEIPASS", "")
+    if bundle:
+        # The compiled app points Tcl/Tk at its temporary folder, which is
+        # deleted when the app closes. A child process must not inherit that.
+        for name in TCL_VARIABLES:
+            env.pop(name, None)
+        if "PATH" in env:
+            env["PATH"] = os.pathsep.join(
+                p for p in env["PATH"].split(os.pathsep)
+                if not os.path.normcase(p).startswith(os.path.normcase(bundle))
+            )
+        original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        env.pop("LD_LIBRARY_PATH", None)
+        if original is not None:
+            env["LD_LIBRARY_PATH"] = original
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
+def scrub_inherited_env():
+    """Drop Tcl paths handed down by an older compiled app."""
+    if getattr(sys, "frozen", False):
+        return
+    for name in TCL_VARIABLES:
+        if "_MEI" in os.environ.get(name, ""):
+            del os.environ[name]
 
 
 def run(journal: Journal, args: List[str]):
@@ -1126,16 +1202,24 @@ def available_update() -> Optional[str]:
     url = RAW_URL.format(repo=UPDATE_REPO, branch=UPDATE_BRANCH, name=SCRIPT_NAME)
     text = fetch(url, {"Range": "bytes=0-4095"}).decode("utf-8", errors="replace")
     remote = script_version(text)
-    if remote and parse_version(remote) != parse_version(cached_version()):
+    if remote and parse_version(remote) > parse_version(cached_version()):
         return remote
     return None
 
 
-def launch_updater():
+def launch_updater() -> subprocess.Popen:
     python = read_text(os.path.join(DATA_DIR, "python.txt"))
     if not python or not os.path.exists(python) or not os.path.exists(SCRIPT_PATH):
         raise Exception("Setup files are missing. Run Setup.bat again.")
-    subprocess.Popen(
+    folder, name = os.path.split(python)
+    windowless = os.path.join(folder, "pythonw.exe")
+    if name.lower() == "python.exe" and os.path.exists(windowless):
+        python = windowless
+    try:
+        os.remove(READY_FILE)
+    except OSError:
+        pass
+    return subprocess.Popen(
         [python, SCRIPT_PATH, "--mode", "update"],
         cwd=ROOT_DIR,
         env=clean_env(),
@@ -1429,14 +1513,15 @@ def page_heading(parent, title: str, subtitle: str):
 class LogRelay:
     def __init__(self, sink):
         self.sink = sink
-        self.pending = ""
+        self.local = threading.local()
 
     def write(self, text: str) -> int:
-        self.pending += text
-        while "\n" in self.pending:
-            line, self.pending = self.pending.split("\n", 1)
+        pending = getattr(self.local, "pending", "") + text
+        while "\n" in pending:
+            line, pending = pending.split("\n", 1)
             if line.strip():
                 self.sink(line)
+        self.local.pending = pending
         return len(text)
 
     def flush(self):
@@ -1521,7 +1606,7 @@ class Prompt(tk.Toplevel):
         self.title("Asset Reuploader")
         self.resizable(False, False)
         self.transient(parent)
-        self.dismiss = buttons[0][2]
+        self.dismiss = buttons[0][2] if buttons else None
 
         frame = tk.Frame(self, bg=BG, padx=28, pady=26)
         frame.pack(fill="both", expand=True)
@@ -1529,14 +1614,17 @@ class Prompt(tk.Toplevel):
         if detail:
             text_label(frame, detail, 9, MUTED, wraplength=380).pack(fill="x", pady=(8, 0))
 
-        row = tk.Frame(frame, bg=BG)
+        row = tk.Frame(frame, bg=BG, height=1)
         row.pack(fill="x", pady=(24, 0))
         for label, primary, callback in reversed(buttons):
             Button(row, label, lambda cb=callback: self.choose(cb), primary=primary, width=92, height=36).pack(
                 side="right", padx=(8, 0)
             )
 
-        self.protocol("WM_DELETE_WINDOW", lambda: self.choose(self.dismiss))
+        if buttons:
+            self.protocol("WM_DELETE_WINDOW", lambda: self.choose(self.dismiss))
+        else:
+            self.protocol("WM_DELETE_WINDOW", lambda: None)
         self.update_idletasks()
         x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_reqwidth()) // 2
         y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_reqheight()) // 3
@@ -1755,6 +1843,7 @@ class SetupWindow:
         self.cookie = tk.StringVar(value=read_text(data_path(COOKIE_FILE)))
         self.api_key = tk.StringVar(value=config_data.get("api_key", ""))
         self.mode = tk.StringVar(value="smart")
+        self.fast = tk.BooleanVar(value=config_data.get("fast") == "1")
 
         root.title("Asset Reuploader")
         root.configure(bg=BG)
@@ -1826,6 +1915,27 @@ class SetupWindow:
         )
         for value, title, detail in SEARCH_CHOICES:
             Choice(page, value, title, detail, self.mode).pack(fill="x", pady=(14, 0))
+        tk.Checkbutton(
+            page,
+            text=f"Fast mode: reupload {FAST_WORKERS} assets at the same time",
+            variable=self.fast,
+            bg=BG,
+            fg=TEXT,
+            activebackground=BG,
+            activeforeground=TEXT,
+            selectcolor=PANEL,
+            highlightthickness=0,
+            bd=0,
+            font=(FONT, 10, "bold"),
+            cursor="hand2",
+        ).pack(anchor="w", pady=(18, 0))
+        text_label(
+            page,
+            "Much quicker for large batches. Roblox may rate limit it, then it waits and retries.",
+            9,
+            MUTED,
+            wraplength=CONTENT_WIDTH,
+        ).pack(fill="x", pady=(4, 0))
         return page
 
     def run_page(self) -> tk.Frame:
@@ -1942,8 +2052,11 @@ class SetupWindow:
         self.events.put(("accepted", ""))
 
     def start_server(self):
-        global SEARCH_MODE
+        global SEARCH_MODE, FAST_MODE
         SEARCH_MODE = self.mode.get()
+        FAST_MODE = self.fast.get()
+        config_data["fast"] = "1" if FAST_MODE else "0"
+        save_config()
         self.set_phase("starting")
         self.show(3)
         threading.Thread(target=self.serve, daemon=True).start()
@@ -1995,11 +2108,35 @@ class SetupWindow:
             Prompt(self.root, "A reupload is still running.", "Update once it finishes.", [("OK", True, None)])
             return
         try:
-            launch_updater()
+            updater = launch_updater()
         except Exception as e:
-            Prompt(self.root, "The update could not start.", str(e), [("OK", True, None)])
+            self.update_failed(str(e))
             return
-        self.root.after(400, self.root.destroy)
+        waiting = Prompt(
+            self.root,
+            "Updating...",
+            "Opening the update window. This program will close by itself.",
+            [],
+        )
+        self.await_updater(updater, waiting, time.time() + 30)
+
+    def await_updater(self, updater: subprocess.Popen, waiting: tk.Toplevel, deadline: float):
+        code = updater.poll()
+        if os.path.exists(READY_FILE):
+            self.root.destroy()
+        elif code is not None:
+            waiting.destroy()
+            self.update_failed(
+                f"The updater closed right away (code {code}). "
+                f"Details: {data_path('crash.log')}"
+            )
+        elif time.time() > deadline:
+            self.root.destroy()
+        else:
+            self.root.after(200, self.await_updater, updater, waiting, deadline)
+
+    def update_failed(self, detail: str):
+        Prompt(self.root, "The update could not start.", detail, [("OK", True, None)])
 
     def append_log(self, line: str):
         self.log.configure(state="normal")
@@ -2073,7 +2210,7 @@ class InstallWindow:
         self.events: "queue.Queue[Tuple[str, str]]" = queue.Queue()
         self.finished = False
 
-        root.title("Asset Reuploader Setup")
+        root.title("Updating Asset Reuploader" if mode == "update" else "Asset Reuploader Setup")
         root.configure(bg=BG)
         root.resizable(False, False)
         apply_icon(root)
@@ -2166,9 +2303,21 @@ class InstallWindow:
         self.action.update_state("Close", True)
 
 
+def bring_to_front(root: tk.Tk):
+    root.lift()
+    root.attributes("-topmost", True)
+    root.after(800, lambda: root.attributes("-topmost", False))
+    root.focus_force()
+
+
 def run_installer(mode: str):
     root = tk.Tk()
     InstallWindow(root, mode, plan(mode))
+    if mode == "update":
+        bring_to_front(root)
+        root.update()
+        with open(data_path(os.path.basename(READY_FILE)), "w", encoding="utf-8") as f:
+            f.write("ready\n")
     root.mainloop()
 
 
@@ -2189,10 +2338,16 @@ def report_crash():
         root.withdraw()
         messagebox.showerror("Asset Reuploader", f"Something went wrong.\n\n{details[-600:]}\nLog: {path}")
     except Exception:
-        pass
+        # Tk itself is broken: still tell the user something on Windows
+        if os.name == "nt":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(
+                None, f"Something went wrong.\n\nLog: {path}", "Asset Reuploader", 0x10
+            )
 
 
 def main():
+    scrub_inherited_env()
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["install", "update"])
     options = parser.parse_args()
