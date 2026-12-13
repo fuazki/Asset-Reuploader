@@ -5,6 +5,7 @@ import concurrent.futures
 import configparser
 import importlib
 import json
+import math
 import os
 import queue
 import re
@@ -40,7 +41,7 @@ def request_pause():
     time.sleep(FAST_REQ_DELAY if FAST_MODE else REQUEST_DELAY)
 
 
-VERSION = "1.3.0"
+VERSION = "1.3.2"
 UPDATE_REPO = "fuazki/Asset-Reuploader"
 UPDATE_BRANCH = "main"
 
@@ -302,6 +303,8 @@ class RobloxClient:
                             )
 
                         self.set_quiesce(wait_time)
+                        print(f"rate limited, retrying in {wait_time:.0f}s")
+                        state.listener("rate_limited", time.time() + wait_time)
                         time.sleep(wait_time)
                         continue
 
@@ -1711,12 +1714,12 @@ def mix(back: str, color: str, amount: float) -> str:
     return "#%02x%02x%02x" % tuple(int(x + (y - x) * amount) for x, y in zip(a, b))
 
 
-def draw_spinner(canvas: tk.Canvas, x: float, y: float, back: str, alpha: float = 1.0):
+def draw_spinner(canvas: tk.Canvas, x: float, y: float, back: str, alpha: float = 1.0, color: str = ACCENT):
     box = (x - 8, y - 8, x + 8, y + 8)
     canvas.create_oval(*box, outline=mix(back, LINE, alpha), width=3)
     canvas.create_arc(
         *box, start=90 - (time.time() * 360) % 360, extent=-100,
-        style="arc", outline=mix(back, ACCENT, alpha), width=3,
+        style="arc", outline=mix(back, color, alpha), width=3,
     )
 
 
@@ -1731,6 +1734,7 @@ class AssetList(tk.Canvas):
         self.offset = 0.0
         self.scroll = 0
         self.dirty = True
+        self.limited_until = 0.0
         self.bind("<Button-1>", self.click)
         self.bind("<Motion>", self.hover)
         self.bind("<MouseWheel>", lambda e: self.wheel(-1 if e.delta > 0 else 1))
@@ -1797,7 +1801,7 @@ class AssetList(tk.Canvas):
             self.create_text(20, y, text=text, anchor="w", fill=mix(PANEL, color, alpha), font=(FONT, 11))
             x = width - 26
             if status == "busy":
-                draw_spinner(self, x, y, PANEL, alpha)
+                draw_spinner(self, x, y, PANEL, alpha, WARN if now < self.limited_until else ACCENT)
                 continue
             fill = mix(PANEL, color, alpha)
             self.create_oval(x - 9, y - 9, x + 9, y + 9, fill=fill, outline=fill)
@@ -1818,6 +1822,53 @@ class AssetList(tk.Canvas):
             self.redraw()
             self.dirty = False
         self.after(33, self.tick)
+
+
+NOTIFY_AFTER = 20
+NOTIFY_ID = "AssetReuploader"
+TOAST_SCRIPT = """
+$ErrorActionPreference = 'Stop'
+$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+$template = [Windows.UI.Notifications.ToastTemplateType]::ToastText02
+$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent($template)
+$texts = $xml.GetElementsByTagName('text')
+$null = $texts.Item(0).AppendChild($xml.CreateTextNode($env:TOAST_TITLE))
+$null = $texts.Item(1).AppendChild($xml.CreateTextNode($env:TOAST_BODY))
+$toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:TOAST_ID).Show($toast)
+"""
+
+
+def register_notifications():
+    import winreg
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, "Software\\Classes\\AppUserModelId\\" + NOTIFY_ID) as key:
+        winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, "Asset Reuploader")
+        icon = os.path.join(STUFF_DIR, ICON_NAME)
+        if os.path.exists(icon):
+            winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, icon)
+
+
+def send_notification(title: str, body: str):
+    try:
+        register_notifications()
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", TOAST_SCRIPT],
+            env={**clean_env(), "TOAST_TITLE": title, "TOAST_BODY": body, "TOAST_ID": NOTIFY_ID},
+            capture_output=True,
+            text=True,
+            errors="replace",
+            creationflags=HIDDEN,
+            timeout=30,
+        )
+        if result.returncode != 0:
+            log_error(f"notification failed: {result.stderr.strip()}")
+    except (OSError, subprocess.SubprocessError) as e:
+        log_error(f"notification failed: {e}")
+
+
+def notify(title: str, body: str):
+    if os.name == "nt":
+        threading.Thread(target=send_notification, args=(title, body), daemon=True).start()
 
 
 def time_left(seconds: float) -> str:
@@ -2156,6 +2207,7 @@ class SetupWindow:
         sys.stdout = sys.stderr = LogRelay(record)
         self.total = self.done = self.failed = 0
         self.batch_started = 0.0
+        self.batch_running = False
         self.reasons: List[str] = []
 
         self.cookie = tk.StringVar(value=read_text(user_path(COOKIE_FILE)))
@@ -2434,7 +2486,12 @@ class SetupWindow:
         Prompt(self.root, "The update could not start.", detail, [("OK", True, None)])
 
     def batch_event(self, kind: str, value: Any):
+        if kind == "rate_limited":
+            self.assets.limited_until = max(self.assets.limited_until, value)
+            return
         if kind == "batch_start":
+            self.batch_running = True
+            self.assets.limited_until = 0.0
             self.total, self.done, self.failed = value, 0, 0
             self.batch_started = time.time()
             self.reasons = []
@@ -2449,7 +2506,23 @@ class SetupWindow:
             if not ok:
                 self.failed += 1
                 self.reasons.append(reason)
+        if kind == "batch_end":
+            self.batch_running = False
+            self.assets.limited_until = 0.0
         self.show_counter(kind == "batch_end", value if kind == "batch_end" else "")
+
+    def show_wait(self):
+        if not self.batch_running or not self.assets.limited_until:
+            return
+        left = self.assets.limited_until - time.time()
+        if left > 0:
+            self.summary.configure(
+                text=f"Roblox is limiting requests  \u00b7  retrying in {math.ceil(left)} s", fg=WARN
+            )
+        else:
+            self.assets.limited_until = 0.0
+            self.assets.dirty = True
+            self.show_counter(False, "")
 
     def show_counter(self, ended: bool, stopped: str):
         uploaded = self.done - self.failed
@@ -2464,21 +2537,27 @@ class SetupWindow:
             summary = "  \u00b7  ".join(parts)
         elif uploaded:
             headline = f"{uploaded} / {self.total} uploaded"
-            summary = stopped or (f"{self.failed} failed" if self.failed else "All done")
+            failures = f"{self.failed} failed"
+            limited = sum("rate limiting" in reason for reason in self.reasons)
+            if limited:
+                failures += " (rate limited)" if limited == self.failed else f", {limited} rate limited"
+            summary = stopped or (failures if self.failed else "All done")
         else:
             headline = "Nothing was uploaded"
             common = max(set(self.reasons), key=self.reasons.count) if self.reasons else ""
             summary = stopped or common
         self.headline.configure(text=headline)
-        self.summary.configure(text=summary)
+        self.summary.configure(text=summary, fg=MUTED)
         if ended and (self.failed or stopped):
             self.log_link.pack(side="right")
+        if ended and time.time() - self.batch_started > NOTIFY_AFTER:
+            notify(headline, summary)
 
     def poll(self):
         try:
             while True:
                 kind, value = self.events.get_nowait()
-                if kind in ("batch_start", "asset_start", "asset_done", "batch_end"):
+                if kind in ("batch_start", "asset_start", "asset_done", "batch_end", "rate_limited"):
                     self.batch_event(kind, value)
                 elif kind == "accepted":
                     self.set_phase("idle")
@@ -2498,6 +2577,7 @@ class SetupWindow:
                     self.offer_update(value)
         except queue.Empty:
             pass
+        self.show_wait()
         self.root.after(100, self.poll)
 
     def close(self):
