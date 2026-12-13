@@ -140,5 +140,5 @@ try {
     }
 }
 catch {
-    Stop-Setup "Setup could not finish: $($_.Exception.Message)"
+    Stop-Setup "Setup could not finish :( $($_.Exception.Message)"
 }
