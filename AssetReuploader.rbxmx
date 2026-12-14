@@ -28,6 +28,7 @@ local widget = plugin:CreateDockWidgetPluginGui(
 	"AssetReuploaderPanel",
 	DockWidgetPluginGuiInfo.new(Enum.InitialDockState.Float, false, false, 760, 400, 640, 340)
 )
+widget.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
 local toggleButton = toolbar:CreateButton("Toggle Gui", "Toggle gui visibility", "rbxassetid://90128152735404")
 toggleButton.Click:Connect(function() widget.Enabled = not widget.Enabled end)
@@ -1814,7 +1815,7 @@ return Theme
 						<int64 name="SourceAssetId">-1</int64>
 						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					</Properties>
-				</Item><Item class="ModuleScript" referent="RBX647C3BBA91A1420F8431C0A5FBFACD00">
+				</Item><Item class="ModuleScript" referent="RBXA596EC631AB94B3F8DE6C4838A344DA9">
 					<Properties>
 						<Content name="LinkedSource"><null/></Content>
 						<ProtectedString name="Source"><![CDATA[--!strict
@@ -2048,7 +2049,7 @@ View.detailsWidth = DETAILS
 
 return View
 ]]></ProtectedString>
-						<string name="ScriptGuid">{8F138D2E-DA75-4EB9-9720-B1DADC9C61FA}</string>
+						<string name="ScriptGuid">{376BB4E3-837D-476C-9143-775AFEDA1E81}</string>
 						<BinaryString name="AttributesSerialize"/>
 						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
 						<bool name="DefinesCapabilities">false</bool>
@@ -2056,7 +2057,7 @@ return View
 						<int64 name="SourceAssetId">-1</int64>
 						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					</Properties>
-				</Item><Item class="ModuleScript" referent="RBX3AB2853ABF784CB7B05BE397FAF3AAAE">
+				</Item><Item class="ModuleScript" referent="RBXE6EF3FDA7E3E436893756EB7BF58A779">
 					<Properties>
 						<Content name="LinkedSource"><null/></Content>
 						<ProtectedString name="Source"><![CDATA[--!strict
@@ -2269,7 +2270,7 @@ end
 
 return Scanner
 ]]></ProtectedString>
-						<string name="ScriptGuid">{F356EA2B-53AB-4685-A9D6-4065691FC141}</string>
+						<string name="ScriptGuid">{B7E29891-3790-4112-BBBE-3B8A9F53913A}</string>
 						<BinaryString name="AttributesSerialize"/>
 						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
 						<bool name="DefinesCapabilities">false</bool>
@@ -2282,7 +2283,7 @@ return Scanner
 		</Item>
 		<Item class="StringValue" referent="RBXBEF7ACAB657B40909F39A5158A12EFBB">
 			<Properties>
-				<string name="Value">1.6.0</string>
+				<string name="Value">1.6.1</string>
 				<BinaryString name="AttributesSerialize"/>
 				<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
 				<bool name="DefinesCapabilities">false</bool>
