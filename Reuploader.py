@@ -2558,13 +2558,6 @@ class SetupWindow:
         check_box(page, "Remember my information", self.remember, self.remember_changed).pack(
             anchor="w", pady=(16, 0)
         )
-        text_label(
-            page,
-            "Saved encrypted with your Windows account. Turn off to type it in every time.",
-            9,
-            MUTED,
-            wraplength=CONTENT_WIDTH,
-        ).pack(fill="x", pady=(4, 0))
 
     def remember_changed(self):
         config_data["remember"] = "1" if self.remember.get() else "0"
