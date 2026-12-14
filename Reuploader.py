@@ -41,18 +41,20 @@ def request_pause():
     time.sleep(FAST_REQ_DELAY if FAST_MODE else REQUEST_DELAY)
 
 
-VERSION = "1.3.2"
+VERSION = "1.4.0"
 UPDATE_REPO = "fuazki/Asset-Reuploader"
 UPDATE_BRANCH = "main"
 
-COOKIE_FILE = "cookie.txt"
-KEY_FILE = "api-key.txt"
+COOKIE_FILE = "cookie.dat"
+KEY_FILE = "api-key.dat"
+PLAIN_FILES = {COOKIE_FILE: "cookie.txt", KEY_FILE: "api-key.txt"}
 CONFIG_FILE = "config.ini"
 
 DEFAULT_CONFIG = {
     "port": "38073",
     "api_key": "",
     "fast": "0",
+    "remember": "1",
 }
 
 config_data: Dict[str, str] = {}
@@ -188,12 +190,12 @@ def load_config():
             config_data["port"] = parser["DEFAULT"]["port"]
         if "DEFAULT" in parser and parser["DEFAULT"].get("fast"):
             config_data["fast"] = parser["DEFAULT"]["fast"]
+        if "DEFAULT" in parser and parser["DEFAULT"].get("remember"):
+            config_data["remember"] = parser["DEFAULT"]["remember"]
     except Exception:
         pass
 
-    key = read_text(user_path(KEY_FILE))
-    if key:
-        config_data["api_key"] = key
+    config_data["api_key"] = load_secret(KEY_FILE)
 
 
 def save_config():
@@ -201,20 +203,134 @@ def save_config():
     parser["DEFAULT"] = {
         "port": config_data.get("port", DEFAULT_CONFIG["port"]),
         "fast": config_data.get("fast", "0"),
+        "remember": config_data.get("remember", "1"),
     }
     with open(user_path(CONFIG_FILE), "w", encoding="utf-8") as f:
         parser.write(f)
 
 
-def save_api_key(key: str):
-    config_data["api_key"] = key
-    with open(user_path(KEY_FILE), "w", encoding="utf-8") as f:
-        f.write(key.strip() + "\n")
+def dpapi(data: bytes, encrypt: bool) -> Optional[bytes]:
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("data", ctypes.c_void_p)]
+
+    buffer = ctypes.create_string_buffer(data, len(data))
+    source = Blob(len(data), ctypes.cast(buffer, ctypes.c_void_p))
+    result = Blob()
+    crypt32 = ctypes.WinDLL("crypt32")
+    function = crypt32.CryptProtectData if encrypt else crypt32.CryptUnprotectData
+    function.restype = w.BOOL
+    function.argtypes = [
+        ctypes.POINTER(Blob), ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_void_p, w.DWORD, ctypes.POINTER(Blob),
+    ]
+    if not function(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(result)):
+        return None
+    try:
+        return ctypes.string_at(result.data, result.size)
+    finally:
+        free = ctypes.WinDLL("kernel32").LocalFree
+        free.argtypes = [ctypes.c_void_p]
+        free(result.data)
 
 
-def save_cookie(cookie: str):
-    with open(user_path(COOKIE_FILE), "w", encoding="utf-8") as f:
-        f.write(cookie.strip() + "\n")
+def remove_file(path: str):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log_error(f"could not delete {path}: {e}")
+
+
+def plain_paths(name: str) -> List[str]:
+    return [os.path.join(folder, PLAIN_FILES[name]) for folder in (user_dir(), DATA_DIR)]
+
+
+def read_secret(name: str) -> str:
+    try:
+        with open(os.path.join(user_dir(), name), "rb") as f:
+            data = dpapi(f.read(), False)
+        return data.decode("utf-8") if data else ""
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def store_secret(name: str, value: str) -> bool:
+    value = value.strip()
+    try:
+        data = dpapi(value.encode("utf-8"), True)
+        if not data:
+            return False
+        os.makedirs(user_dir(), exist_ok=True)
+        with open(os.path.join(user_dir(), name), "wb") as f:
+            f.write(data)
+    except OSError as e:
+        log_error(f"could not save {name}: {e}")
+        return False
+    if read_secret(name) != value:
+        return False
+    for path in plain_paths(name):
+        remove_file(path)
+    return True
+
+
+def forget_secrets():
+    for name in PLAIN_FILES:
+        for path in [os.path.join(user_dir(), name), *plain_paths(name)]:
+            remove_file(path)
+
+
+def load_secret(name: str) -> str:
+    if config_data.get("remember") == "0":
+        forget_secrets()
+        return ""
+    plain = next((text for text in map(read_text, plain_paths(name)) if text), "")
+    saved = read_secret(name)
+    if saved:
+        for path in plain_paths(name):
+            remove_file(path)
+        return saved
+    if plain:
+        store_secret(name, plain)
+    return plain
+
+
+def check_api_key(key: str) -> str:
+    try:
+        res = requests.post("https://apis.roblox.com/api-keys/v1/introspect", json={"apiKey": key}, timeout=20)
+        if res.status_code != 200:
+            return ""
+        info = res.json()
+        if info.get("expired"):
+            return "This API key has expired."
+        if info.get("enabled") is False:
+            return "This API key is disabled."
+        granted = {
+            operation
+            for scope in info["scopes"] if scope.get("name") in ("asset", "assets")
+            for operation in scope.get("operations", [])
+        }
+    except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
+        return ""
+    missing = [name for name in ("read", "write") if name not in granted]
+    return f"This API key is missing Assets {' and '.join(missing)} permission." if missing else ""
+
+
+def audio_uploads_left(client: "RobloxClient") -> Optional[int]:
+    try:
+        res = client.request(
+            "GET", "https://publish.roblox.com/v1/asset-quotas?resourceType=RateLimitUpload&assetType=Audio"
+        )
+        if res.status_code != 200:
+            return None
+        return min(max(0, q["capacity"] - q["usage"]) for q in res.json()["quotas"])
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return None
 
 
 class RobloxClient:
@@ -800,7 +916,7 @@ def upload_open_cloud_asset(
     request_payload = {
         "assetType": asset_type,
         "displayName": name,
-        "description": "",
+        "description": f"Original ID: {TRACE.asset_id}" if getattr(TRACE, "asset_id", 0) else "",
         "creationContext": {"creator": creator},
     }
     files = {
@@ -977,6 +1093,10 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
     start_time = time.time()
     stopped = ""
     state.listener("batch_start", len(ids))
+    if asset_type == "Sound":
+        left = audio_uploads_left(client)
+        if left is not None:
+            state.listener("quota", (left, max(0, len(ids) - left)))
 
     try:
         universe_id = 0
@@ -996,6 +1116,7 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
 
         def reupload_one(asset_id: int, info_map: Dict[int, Dict[str, Any]]):
             TRACE.lines = []
+            TRACE.asset_id = asset_id
             state.listener("asset_start", asset_id)
             try:
                 error = attempt(asset_id, info_map)
@@ -1007,6 +1128,7 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
                     state.listener("asset_done", (asset_id, True, "", ""))
             finally:
                 TRACE.lines = None
+                TRACE.asset_id = 0
 
         def attempt(asset_id: int, info_map: Dict[int, Dict[str, Any]]) -> str:
             global SMART_PLACE_ID
@@ -2186,6 +2308,157 @@ class Guide(tk.Toplevel):
         text.configure(state="disabled")
 
 
+class Tray:
+    def __init__(self, on_open: Callable[[], None], on_exit: Callable[[], None]):
+        self.on_open = on_open
+        self.on_exit = on_exit
+        self.ok = False
+        self.window = None
+        self.ready = threading.Event()
+        threading.Thread(target=self.run, daemon=True).start()
+        self.ready.wait(3)
+
+    def remove(self):
+        if self.window:
+            self.post(self.window, 0x0010, 0, 0)
+
+    def run(self):
+        try:
+            self.loop()
+        except Exception:
+            log_error(f"tray failed\n{traceback.format_exc()}")
+        finally:
+            self.ready.set()
+
+    def loop(self):
+        import ctypes
+        from ctypes import wintypes as w
+
+        user32 = ctypes.WinDLL("user32")
+        shell32 = ctypes.WinDLL("shell32")
+        kernel32 = ctypes.WinDLL("kernel32")
+        procedure_type = ctypes.WINFUNCTYPE(w.LPARAM, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+
+        class WindowClass(ctypes.Structure):
+            _fields_ = [
+                ("style", w.UINT), ("procedure", procedure_type), ("class_extra", ctypes.c_int),
+                ("window_extra", ctypes.c_int), ("instance", w.HINSTANCE), ("icon", w.HICON),
+                ("cursor", w.HANDLE), ("background", w.HBRUSH), ("menu", w.LPCWSTR), ("name", w.LPCWSTR),
+            ]
+
+        class IconData(ctypes.Structure):
+            _fields_ = [
+                ("size", w.DWORD), ("window", w.HWND), ("id", w.UINT), ("flags", w.UINT),
+                ("message", w.UINT), ("icon", w.HICON), ("tip", w.WCHAR * 128), ("state", w.DWORD),
+                ("state_mask", w.DWORD), ("info", w.WCHAR * 256), ("version", w.UINT),
+                ("info_title", w.WCHAR * 64), ("info_flags", w.DWORD), ("guid", ctypes.c_byte * 16),
+                ("balloon_icon", w.HICON),
+            ]
+
+        def declare(function, result, *arguments):
+            function.restype = result
+            function.argtypes = arguments
+            return function
+
+        default = declare(user32.DefWindowProcW, w.LPARAM, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+        module = declare(kernel32.GetModuleHandleW, w.HMODULE, w.LPCWSTR)(None)
+        register = declare(user32.RegisterClassW, w.ATOM, ctypes.POINTER(WindowClass))
+        create = declare(
+            user32.CreateWindowExW, w.HWND, w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID,
+        )
+        notify_icon = declare(shell32.Shell_NotifyIconW, w.BOOL, w.DWORD, ctypes.POINTER(IconData))
+        extract = declare(shell32.ExtractIconW, w.HICON, w.HINSTANCE, w.LPCWSTR, w.UINT)
+        load = declare(user32.LoadIconW, w.HICON, w.HINSTANCE, w.LPVOID)
+        new_menu = declare(user32.CreatePopupMenu, w.HMENU)
+        add_item = declare(user32.AppendMenuW, w.BOOL, w.HMENU, w.UINT, ctypes.c_size_t, w.LPCWSTR)
+        track = declare(
+            user32.TrackPopupMenu, ctypes.c_int, w.HMENU, w.UINT, ctypes.c_int, ctypes.c_int,
+            ctypes.c_int, w.HWND, w.LPVOID,
+        )
+        destroy_menu = declare(user32.DestroyMenu, w.BOOL, w.HMENU)
+        cursor = declare(user32.GetCursorPos, w.BOOL, ctypes.POINTER(w.POINT))
+        foreground = declare(user32.SetForegroundWindow, w.BOOL, w.HWND)
+        destroy = declare(user32.DestroyWindow, w.BOOL, w.HWND)
+        quit_loop = declare(user32.PostQuitMessage, None, ctypes.c_int)
+        get = declare(user32.GetMessageW, w.BOOL, ctypes.POINTER(w.MSG), w.HWND, w.UINT, w.UINT)
+        dispatch = declare(user32.DispatchMessageW, w.LPARAM, ctypes.POINTER(w.MSG))
+        self.post = declare(user32.PostMessageW, w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+        data = IconData()
+
+        def show_menu(window):
+            menu = new_menu()
+            add_item(menu, 0, 1, "Open")
+            add_item(menu, 0, 2, "Exit")
+            point = w.POINT()
+            cursor(ctypes.byref(point))
+            foreground(window)
+            choice = track(menu, 0x0100 | 0x0002, point.x, point.y, 0, window, None)
+            destroy_menu(menu)
+            if choice == 1:
+                self.on_open()
+            elif choice == 2:
+                self.on_exit()
+
+        def handle(window, message, wparam, lparam):
+            if message == 0x0401:
+                if lparam in (0x0202, 0x0203):
+                    self.on_open()
+                elif lparam == 0x0205:
+                    show_menu(window)
+                return 0
+            if message == 0x0010:
+                notify_icon(2, ctypes.byref(data))
+                destroy(window)
+                return 0
+            if message == 0x0002:
+                quit_loop(0)
+                return 0
+            return default(window, message, wparam, lparam)
+
+        window_class = WindowClass()
+        window_class.procedure = procedure_type(handle)
+        window_class.instance = module
+        window_class.name = f"AssetReuploaderTray{id(self)}"
+        register(ctypes.byref(window_class))
+        self.window = create(0, window_class.name, "", 0, 0, 0, 0, 0, None, None, module, None)
+
+        icon = extract(module, sys.executable, 0)
+        data.size = ctypes.sizeof(IconData)
+        data.window = self.window
+        data.id = 1
+        data.flags = 1 | 2 | 4
+        data.message = 0x0401
+        data.icon = icon if icon and icon > 1 else load(None, 32512)
+        data.tip = "Asset Reuploader"
+        self.ok = bool(self.window and notify_icon(0, ctypes.byref(data)))
+        self.ready.set()
+        if not self.ok:
+            return
+
+        message = w.MSG()
+        while get(ctypes.byref(message), None, 0, 0) > 0:
+            dispatch(ctypes.byref(message))
+
+
+def check_box(parent, text: str, variable: tk.BooleanVar, command: Optional[Callable[[], None]] = None):
+    return tk.Checkbutton(
+        parent,
+        text=text,
+        variable=variable,
+        command=command,
+        bg=BG,
+        fg=TEXT,
+        activebackground=BG,
+        activeforeground=TEXT,
+        selectcolor=PANEL,
+        highlightthickness=0,
+        bd=0,
+        font=(FONT, 10, "bold"),
+        cursor="hand2",
+    )
+
+
 class SetupWindow:
     STATUS = {
         "idle": ("Not running", MUTED),
@@ -2208,12 +2481,15 @@ class SetupWindow:
         self.total = self.done = self.failed = 0
         self.batch_started = 0.0
         self.batch_running = False
+        self.quota_note = ""
+        self.tray: Optional[Tray] = None
         self.reasons: List[str] = []
 
-        self.cookie = tk.StringVar(value=read_text(user_path(COOKIE_FILE)))
+        self.cookie = tk.StringVar(value=load_secret(COOKIE_FILE))
         self.api_key = tk.StringVar(value=config_data.get("api_key", ""))
         self.mode = tk.StringVar(value="smart")
         self.fast = tk.BooleanVar(value=config_data.get("fast") == "1")
+        self.remember = tk.BooleanVar(value=config_data.get("remember") != "0")
 
         root.title("Asset Reuploader")
         root.configure(bg=BG)
@@ -2246,8 +2522,7 @@ class SetupWindow:
         page_heading(
             page,
             "Roblox account",
-            "Paste your .ROBLOSECURITY cookie. It is stored in your AppData folder "
-            "and only ever sent to Roblox.",
+            "Paste your .ROBLOSECURITY cookie. It is only ever sent to Roblox.",
         )
         self.cookie_field = Field(page, self.cookie)
         self.cookie_field.pack(fill="x", pady=(24, 0))
@@ -2256,6 +2531,7 @@ class SetupWindow:
         Button(row, "Tutorial", lambda: Guide(self.root, COOKIE_GUIDE), primary=False, width=92, height=32).pack(side="right")
         self.cookie_note = text_label(row, "", 9, BAD, wraplength=CONTENT_WIDTH - 110)
         self.cookie_note.pack(side="left", fill="x", expand=True)
+        self.remember_box(page)
         return page
 
     def key_page(self) -> tk.Frame:
@@ -2275,7 +2551,26 @@ class SetupWindow:
         Button(row, "Tutorial", lambda: Guide(self.root, API_GUIDE), primary=False, width=92, height=32).pack(side="right")
         self.key_note = text_label(row, "", 9, BAD, wraplength=CONTENT_WIDTH - 110)
         self.key_note.pack(side="left", fill="x", expand=True)
+        self.remember_box(page)
         return page
+
+    def remember_box(self, page: tk.Frame):
+        check_box(page, "Remember my information", self.remember, self.remember_changed).pack(
+            anchor="w", pady=(16, 0)
+        )
+        text_label(
+            page,
+            "Saved encrypted with your Windows account. Turn off to type it in every time.",
+            9,
+            MUTED,
+            wraplength=CONTENT_WIDTH,
+        ).pack(fill="x", pady=(4, 0))
+
+    def remember_changed(self):
+        config_data["remember"] = "1" if self.remember.get() else "0"
+        if not self.remember.get():
+            forget_secrets()
+        save_config()
 
     def mode_page(self) -> tk.Frame:
         page = tk.Frame(self.body, bg=BG)
@@ -2287,20 +2582,9 @@ class SetupWindow:
         )
         for value, title, detail in SEARCH_CHOICES:
             Choice(page, value, title, detail, self.mode).pack(fill="x", pady=(14, 0))
-        tk.Checkbutton(
-            page,
-            text=f"Fast mode: reupload {FAST_WORKERS} assets at the same time",
-            variable=self.fast,
-            bg=BG,
-            fg=TEXT,
-            activebackground=BG,
-            activeforeground=TEXT,
-            selectcolor=PANEL,
-            highlightthickness=0,
-            bd=0,
-            font=(FONT, 10, "bold"),
-            cursor="hand2",
-        ).pack(anchor="w", pady=(18, 0))
+        check_box(page, f"Fast mode: reupload {FAST_WORKERS} assets at the same time", self.fast).pack(
+            anchor="w", pady=(18, 0)
+        )
         text_label(
             page,
             "Much quicker for large batches. Roblox may rate limit it, then it waits and retries.",
@@ -2396,18 +2680,26 @@ class SetupWindow:
         self.forward.update_state("Checking...", False)
         threading.Thread(
             target=self.check_worker,
-            args=(self.cookie.get().strip(), self.api_key.get().strip()),
+            args=(self.cookie.get().strip(), self.api_key.get().strip(), self.remember.get()),
             daemon=True,
         ).start()
 
-    def check_worker(self, cookie: str, key: str):
+    def check_worker(self, cookie: str, key: str, remember: bool):
+        problem = check_api_key(key)
+        if problem:
+            self.events.put(("rejected", problem))
+            return
         try:
             self.client = RobloxClient(cookie, key)
         except Exception as e:
             self.events.put(("rejected", str(e)))
             return
-        save_cookie(cookie)
-        save_api_key(key)
+        config_data["api_key"] = key
+        if remember:
+            store_secret(COOKIE_FILE, cookie)
+            store_secret(KEY_FILE, key)
+        else:
+            forget_secrets()
         save_config()
         self.events.put(("accepted", ""))
 
@@ -2489,8 +2781,14 @@ class SetupWindow:
         if kind == "rate_limited":
             self.assets.limited_until = max(self.assets.limited_until, value)
             return
+        if kind == "quota":
+            left, over = value
+            self.quota_note = f"{left} audio uploads left" + (f", {over} won't fit" if over else "")
+            self.show_counter(False, "")
+            return
         if kind == "batch_start":
             self.batch_running = True
+            self.quota_note = ""
             self.assets.limited_until = 0.0
             self.total, self.done, self.failed = value, 0, 0
             self.batch_started = time.time()
@@ -2534,6 +2832,8 @@ class SetupWindow:
                 parts.append(time_left(spent / self.done * (self.total - self.done)))
             else:
                 parts.append("estimating time left")
+            if self.quota_note:
+                parts.append(self.quota_note)
             summary = "  \u00b7  ".join(parts)
         elif uploaded:
             headline = f"{uploaded} / {self.total} uploaded"
@@ -2557,8 +2857,13 @@ class SetupWindow:
         try:
             while True:
                 kind, value = self.events.get_nowait()
-                if kind in ("batch_start", "asset_start", "asset_done", "batch_end", "rate_limited"):
+                if kind in ("batch_start", "asset_start", "asset_done", "batch_end", "rate_limited", "quota"):
                     self.batch_event(kind, value)
+                elif kind == "tray_open":
+                    self.restore()
+                elif kind == "tray_exit":
+                    self.restore()
+                    self.quit_app()
                 elif kind == "accepted":
                     self.set_phase("idle")
                     self.show(2)
@@ -2581,6 +2886,23 @@ class SetupWindow:
         self.root.after(100, self.poll)
 
     def close(self):
+        if self.phase == "running" and os.name == "nt":
+            tray = Tray(lambda: self.events.put(("tray_open", "")), lambda: self.events.put(("tray_exit", "")))
+            if tray.ok:
+                self.tray = tray
+                self.root.withdraw()
+                notify("Asset Reuploader", "Still running in the system tray.")
+                return
+        self.quit_app()
+
+    def restore(self):
+        if self.tray:
+            self.tray.remove()
+            self.tray = None
+        self.root.deiconify()
+        self.root.lift()
+
+    def quit_app(self):
         if not state.busy:
             self.root.destroy()
             return
