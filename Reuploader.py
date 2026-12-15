@@ -41,7 +41,7 @@ def request_pause():
     time.sleep(FAST_REQ_DELAY if FAST_MODE else REQUEST_DELAY)
 
 
-VERSION = "1.5.1"
+VERSION = "1.6.1"
 UPDATE_REPO = "fuazki/Asset-Reuploader"
 UPDATE_BRANCH = "main"
 
@@ -147,6 +147,8 @@ def friendly_reason(error: str) -> str:
     text = error.lower()
     if "is a place" in text:
         return "Some of these IDs are places, not assets"
+    if "not an image" in text or "invalidimage" in text or "asset content is invalid" in text:
+        return "Roblox does not accept this file"
     if "moderation" in text:
         return "Roblox moderation rejected the upload"
     if "http 401" in text or "invalid api key" in text:
@@ -876,15 +878,38 @@ def download_asset_bytes(
     )
 
 
+def get_image_file_info(data: bytes) -> Optional[Tuple[str, str]]:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image.png", "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image.jpeg", "image/jpeg"
+    if data.startswith(b"BM"):
+        return "image.bmp", "image/bmp"
+    if len(data) > 18 and data[1] in (0, 1) and data[2] in (1, 2, 3, 9, 10, 11) and data[16] in (8, 24, 32):
+        return "image.tga", "image/tga"
+    return None
+
+
+def decal_texture_id(data: bytes) -> int:
+    if not data.startswith(b"<roblox "):
+        return 0
+    match = re.search(rb'name="Texture".*?(?:\?id=|rbxassetid://)(\d+)', data, re.DOTALL)
+    return int(match.group(1)) if match else 0
+
+
 def upload_image(client: RobloxClient, name: str, data: bytes, group_id: int) -> int:
+    info = get_image_file_info(data)
+    if info is None:
+        raise Exception(f"Downloaded file is not an image Roblox accepts: {data[:16].hex() or 'empty file'}")
+    file_name, content_type = info
     return upload_open_cloud_asset(
         client=client,
         name=name,
         data=data,
         asset_type="Decal",
         group_id=group_id,
-        file_name="image.png",
-        content_type="image/png",
+        file_name=file_name,
+        content_type=content_type,
     )
 
 
@@ -1072,7 +1097,10 @@ def upload_sound(client: RobloxClient, name: str, data: bytes, group_id: int, un
                 "action": "Use"
             }]
         }
-        client.request("PATCH", grant_url, json=perm_payload)
+        try:
+            client.request("PATCH", grant_url, json=perm_payload)
+        except requests.RequestException as exc:
+            log_error(f"sound {new_id}: could not grant universe permission: {exc}")
 
     return new_id
 
@@ -1186,6 +1214,15 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
                                 f"smart mode learned placeId={accepted_place_id}"
                             )
                 group_id = creator_id if is_group else 0
+
+                if asset_type == "Image":
+                    texture_id = decal_texture_id(asset_bytes)
+                    if texture_id:
+                        asset_bytes, _ = download_asset_bytes(
+                            client, texture_id, search_places, preferred_place_id=accepted_place_id
+                        )
+                elif asset_type == "Mesh":
+                    record(f"mesh file starts with {asset_bytes[:12]!r}, {len(asset_bytes)} bytes")
 
                 new_id = 0
                 if asset_type == "Image":
