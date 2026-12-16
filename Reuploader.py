@@ -43,7 +43,7 @@ def request_pause():
     time.sleep(FAST_REQ_DELAY if FAST_MODE else REQUEST_DELAY)
 
 
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 UPDATE_REPO = "fuazki/Asset-Reuploader"
 UPDATE_BRANCH = "main"
 
@@ -1759,10 +1759,12 @@ def finish(journal: Journal) -> Optional[str]:
         with open(VERSION_FILE, "w", encoding="utf-8") as f:
             f.write(version + "\n")
     if os.path.exists(os.path.join(ROOT_DIR, EXE_NAME)):
-        try:
-            os.remove(os.path.join(ROOT_DIR, SETUP_NAME))
-        except OSError:
-            pass
+        for name in os.listdir(ROOT_DIR):
+            if "setup" in name.lower() and name.lower().endswith(".bat"):
+                try:
+                    os.remove(os.path.join(ROOT_DIR, name))
+                except OSError:
+                    pass
     return None
 
 
