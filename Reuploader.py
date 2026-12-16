@@ -15,7 +15,9 @@ import sys
 import threading
 import time
 import tkinter as tk
+from tkinter import filedialog, font as tkfont
 import traceback
+import urllib.parse
 import urllib.request
 import webbrowser
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -41,21 +43,32 @@ def request_pause():
     time.sleep(FAST_REQ_DELAY if FAST_MODE else REQUEST_DELAY)
 
 
-VERSION = "1.6.1"
+VERSION = "1.5.0"
 UPDATE_REPO = "fuazki/Asset-Reuploader"
 UPDATE_BRANCH = "main"
 
 COOKIE_FILE = "cookie.dat"
 KEY_FILE = "api-key.dat"
-PLAIN_FILES = {COOKIE_FILE: "cookie.txt", KEY_FILE: "api-key.txt"}
+WEBHOOK_FILE = "webhook.dat"
+PLAIN_FILES = {COOKIE_FILE: "cookie.txt", KEY_FILE: "api-key.txt", WEBHOOK_FILE: "webhook.txt"}
 CONFIG_FILE = "config.ini"
+THEMES_FILE = "themes.json"
 
 DEFAULT_CONFIG = {
     "port": "38073",
     "api_key": "",
+    "webhook": "",
     "fast": "0",
     "remember": "1",
+    "mode": "smart",
+    "theme": "Dark",
+    "notify": "windows",
+    "notify_after": "20",
+    "webhook_every": "1",
+    "webhook_attach": "1",
+    "tray": "1",
 }
+SAVED_KEYS = [key for key in DEFAULT_CONFIG if key not in ("api_key", "webhook")]
 
 config_data: Dict[str, str] = {}
 
@@ -188,25 +201,19 @@ def load_config():
     parser = configparser.ConfigParser()
     try:
         parser.read(user_path(CONFIG_FILE), encoding="utf-8")
-        if "DEFAULT" in parser and parser["DEFAULT"].get("port"):
-            config_data["port"] = parser["DEFAULT"]["port"]
-        if "DEFAULT" in parser and parser["DEFAULT"].get("fast"):
-            config_data["fast"] = parser["DEFAULT"]["fast"]
-        if "DEFAULT" in parser and parser["DEFAULT"].get("remember"):
-            config_data["remember"] = parser["DEFAULT"]["remember"]
+        for key in SAVED_KEYS:
+            if "DEFAULT" in parser and parser["DEFAULT"].get(key):
+                config_data[key] = parser["DEFAULT"][key]
     except Exception:
         pass
 
     config_data["api_key"] = load_secret(KEY_FILE)
+    config_data["webhook"] = load_secret(WEBHOOK_FILE)
 
 
 def save_config():
     parser = configparser.ConfigParser()
-    parser["DEFAULT"] = {
-        "port": config_data.get("port", DEFAULT_CONFIG["port"]),
-        "fast": config_data.get("fast", "0"),
-        "remember": config_data.get("remember", "1"),
-    }
+    parser["DEFAULT"] = {key: config_data.get(key, DEFAULT_CONFIG[key]) for key in SAVED_KEYS}
     with open(user_path(CONFIG_FILE), "w", encoding="utf-8") as f:
         parser.write(f)
 
@@ -278,6 +285,13 @@ def store_secret(name: str, value: str) -> bool:
         return False
     for path in plain_paths(name):
         remove_file(path)
+    return True
+
+
+def save_secret(name: str, value: str) -> bool:
+    if value.strip():
+        return store_secret(name, value)
+    remove_file(os.path.join(user_dir(), name))
     return True
 
 
@@ -725,6 +739,7 @@ class ReuploadState:
         self.response_history: List[Dict[str, int]] = []
         self.export_history: List[Dict[str, int]] = []
         self.lock = threading.Lock()
+        self.asset_type = ""
         self.listener: Callable[[str, Any], None] = lambda kind, value: None
 
     def add_item(self, old_id: int, new_id: int):
@@ -1120,6 +1135,7 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
     print("processing assets")
     start_time = time.time()
     stopped = ""
+    state.asset_type = asset_type
     state.listener("batch_start", len(ids))
     if asset_type == "Sound":
         left = audio_uploads_left(client)
@@ -1741,18 +1757,88 @@ def plan(mode: str) -> List[Step]:
     return steps
 
 
-BG = "#14161a"
-PANEL = "#1b1e24"
-LINE = "#2a2e37"
-TEXT = "#e8eaee"
-MUTED = "#8a909c"
-ACCENT = "#4f8cff"
+THEMES: Dict[str, Tuple[str, str, str, str, str, str]] = {
+    "Dark": ("#14161a", "#1b1e24", "#2a2e37", "#e8eaee", "#8a909c", "#4f8cff"),
+    "Ice": ("#eef3f8", "#ffffff", "#c9d6e3", "#14202e", "#5f7389", "#2a8fd6"),
+    "Mars": ("#1c1311", "#281b18", "#3d2a25", "#f1e6e0", "#a58a80", "#e2603a"),
+    "Midnight": ("#0b0e1a", "#121728", "#202744", "#e4e8f5", "#7f89ad", "#5b7cff"),
+    "Aurora": ("#0d1a1c", "#132629", "#1f3b3f", "#e3f4f1", "#7fa7a3", "#3fd0a4"),
+    "Forest": ("#121a14", "#1a251c", "#2a3b2d", "#e5eee6", "#86a08a", "#6dbb5a"),
+}
+custom_themes: Dict[str, Tuple[str, ...]] = {}
+
+BG, PANEL, LINE, TEXT, MUTED, ACCENT = THEMES["Dark"]
 ACCENT_HOVER = "#6b9dff"
 GOOD = "#46b27a"
 WARN = "#e0a64a"
 HANDLE = "#3a3f4a"
 BAD = "#e26d6d"
 FONT = "Segoe UI"
+
+
+def all_themes() -> Dict[str, Tuple[str, ...]]:
+    return {**THEMES, **custom_themes}
+
+
+def apply_colors(colors: Tuple[str, ...]):
+    global BG, PANEL, LINE, TEXT, MUTED, ACCENT, ACCENT_HOVER, HANDLE
+    BG, PANEL, LINE, TEXT, MUTED, ACCENT = colors
+    ACCENT_HOVER = mix(ACCENT, "#ffffff", 0.18)
+    HANDLE = mix(LINE, TEXT, 0.2)
+
+
+def readable_on(color: str) -> str:
+    red, green, blue = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+    return "#14161a" if red * 299 + green * 587 + blue * 114 > 160000 else "#ffffff"
+
+
+def load_custom_themes():
+    custom_themes.clear()
+    try:
+        with open(user_path(THEMES_FILE), encoding="utf-8") as f:
+            saved = json.load(f)
+        for name, colors in saved.items():
+            if len(colors) == 6 and all(re.fullmatch(r"#[0-9a-f]{6}", c) for c in colors):
+                custom_themes[name] = tuple(colors)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def save_custom_themes():
+    try:
+        os.makedirs(user_dir(), exist_ok=True)
+        with open(user_path(THEMES_FILE), "w", encoding="utf-8") as f:
+            json.dump(custom_themes, f, indent=2)
+    except OSError as e:
+        log_error(f"could not save themes: {e}")
+
+
+THEME_KEYS = ("ForegroundColor", "BackgroundColor", "BorderColor", "TextColor", "DimmedTextColor", "ToggleBackgroundColor")
+
+
+def theme_from_file(path: str) -> Tuple[str, Tuple[str, ...]]:
+    with open(path, encoding="utf-8") as f:
+        raw = json.load(f)
+
+    def color(key: str) -> Optional[str]:
+        value = raw.get(key)
+        if isinstance(value, list) and len(value) == 3 and all(isinstance(v, (int, float)) for v in value):
+            return "#%02x%02x%02x" % tuple(max(0, min(255, int(v))) for v in value)
+        return None
+
+    back, panel, line, text, muted, accent = (color(key) for key in THEME_KEYS)
+    if not back or not text:
+        raise ValueError("The file has no background or text color.")
+    colors = (
+        back,
+        panel or mix(back, text, 0.06),
+        line or mix(back, text, 0.16),
+        text,
+        muted or mix(back, text, 0.5),
+        accent or THEMES["Dark"][5],
+    )
+    name = str(raw.get("Name") or os.path.splitext(os.path.basename(path))[0])[:24]
+    return name, colors
 
 
 def rounded(w: int, h: int, r: int) -> List[int]:
@@ -1762,12 +1848,12 @@ def rounded(w: int, h: int, r: int) -> List[int]:
     ]
 
 
-def text_label(parent, text: str, size: int = 10, color: str = TEXT, weight: str = "normal", **options):
+def text_label(parent, text: str, size: int = 10, color: Optional[str] = None, weight: str = "normal", **options):
     return tk.Label(
         parent,
         text=text,
         bg=parent.cget("bg"),
-        fg=color,
+        fg=color or TEXT,
         font=(FONT, size, weight),
         anchor="w",
         justify="left",
@@ -1776,7 +1862,7 @@ def text_label(parent, text: str, size: int = 10, color: str = TEXT, weight: str
 
 
 class Button(tk.Canvas):
-    def __init__(self, parent, text: str, command, primary: bool = True, width: int = 120, height: int = 38):
+    def __init__(self, parent, text: str, command, primary: bool = True, width: int = 120, height: int = 38, bordered: bool = False):
         super().__init__(
             parent,
             width=width,
@@ -1789,8 +1875,10 @@ class Button(tk.Canvas):
         self.text = text
         self.command = command
         self.primary = primary
+        self.bordered = bordered
         self.enabled = True
         self.hovered = False
+        self.level = 0.0
         self.bind("<Enter>", lambda e: self.set_hover(True))
         self.bind("<Leave>", lambda e: self.set_hover(False))
         self.bind("<ButtonRelease-1>", self.on_release)
@@ -1798,7 +1886,7 @@ class Button(tk.Canvas):
 
     def set_hover(self, hovered: bool):
         self.hovered = hovered
-        self.render()
+        fade(self, 1.0 if hovered else 0.0)
 
     def on_release(self, event):
         w, h = self.size
@@ -1817,12 +1905,15 @@ class Button(tk.Canvas):
         if not self.enabled:
             fill, ink = LINE, MUTED
         elif self.primary:
-            fill, ink = (ACCENT_HOVER if self.hovered else ACCENT), "#ffffff"
+            fill, ink = mix(ACCENT, ACCENT_HOVER, self.level), readable_on(ACCENT)
+        elif self.bordered:
+            fill, ink = mix(BG, LINE, self.level), TEXT
         else:
-            fill, ink = (LINE if self.hovered else PANEL), TEXT
+            fill, ink = mix(PANEL, LINE, self.level), TEXT
         self.configure(cursor="hand2" if self.enabled else "arrow")
         self.delete("all")
-        self.create_polygon(rounded(w, h, 8), smooth=True, fill=fill, outline=fill)
+        edge = LINE if self.bordered and self.enabled else fill
+        self.create_polygon(rounded(w, h, 8 if not self.bordered else 5), smooth=True, fill=fill, outline=edge)
         self.create_text(w / 2, h / 2, text=self.text, fill=ink, font=(FONT, 10))
 
 
@@ -1873,7 +1964,8 @@ def mix(back: str, color: str, amount: float) -> str:
     return "#%02x%02x%02x" % tuple(int(x + (y - x) * amount) for x, y in zip(a, b))
 
 
-def draw_spinner(canvas: tk.Canvas, x: float, y: float, back: str, alpha: float = 1.0, color: str = ACCENT):
+def draw_spinner(canvas: tk.Canvas, x: float, y: float, back: str, alpha: float = 1.0, color: Optional[str] = None):
+    color = color or ACCENT
     box = (x - 8, y - 8, x + 8, y + 8)
     canvas.create_oval(*box, outline=mix(back, LINE, alpha), width=3)
     canvas.create_arc(
@@ -1894,6 +1986,7 @@ class AssetList(tk.Canvas):
         self.scroll = 0
         self.dirty = True
         self.limited_until = 0.0
+        self.timer = ""
         self.bind("<Button-1>", self.click)
         self.bind("<Motion>", self.hover)
         self.bind("<MouseWheel>", lambda e: self.wheel(-1 if e.delta > 0 else 1))
@@ -1980,7 +2073,12 @@ class AssetList(tk.Canvas):
         if self.dirty or moving or animating:
             self.redraw()
             self.dirty = False
-        self.after(33, self.tick)
+        self.timer = self.after(33, self.tick)
+
+    def destroy(self):
+        if self.timer:
+            self.after_cancel(self.timer)
+        super().destroy()
 
 
 NOTIFY_AFTER = 20
@@ -2028,6 +2126,88 @@ def send_notification(title: str, body: str):
 def notify(title: str, body: str):
     if os.name == "nt":
         threading.Thread(target=send_notification, args=(title, body), daemon=True).start()
+
+
+WEBHOOK_HOSTS = ("discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com")
+
+
+def notify_seconds() -> int:
+    try:
+        return max(0, int(config_data.get("notify_after", "20")))
+    except ValueError:
+        return NOTIFY_AFTER
+
+
+def webhook_valid(url: str) -> bool:
+    parts = urllib.parse.urlparse(url)
+    return parts.scheme == "https" and parts.hostname in WEBHOOK_HOSTS and parts.path.startswith("/api/webhooks/")
+
+
+def duration_text(seconds: float) -> str:
+    minutes, rest = divmod(int(round(seconds)), 60)
+    return f"{minutes} min {rest} s" if minutes else f"{rest} s"
+
+
+def report_embed(kind: str, uploaded: int, failed: int, seconds: float, reasons: List[str], stopped: str) -> Dict[str, Any]:
+    if stopped:
+        note = stopped
+    elif failed:
+        note = "Some assets could not be reuploaded."
+    else:
+        note = "Everything was replaced."
+    counts: Dict[str, int] = {}
+    for reason in reasons:
+        if reason:
+            counts[reason] = counts.get(reason, 0) + 1
+    if counts:
+        top = sorted(counts.items(), key=lambda item: -item[1])[:3]
+        note += "\nMain reasons: " + ", ".join(f"{reason} ({number})" for reason, number in top)
+    if failed and not uploaded:
+        color = 0xE26D6D
+    elif failed or stopped:
+        color = 0xE0A64A
+    else:
+        color = 0x46B27A
+    return {
+        "title": f"Reupload finished · {kind}" if kind else "Reupload finished",
+        "description": note,
+        "color": color,
+        "fields": [
+            {"name": "Succeeded", "value": str(uploaded), "inline": True},
+            {"name": "Failed", "value": str(failed), "inline": True},
+            {"name": "Took", "value": duration_text(seconds), "inline": True},
+        ],
+    }
+
+
+def test_embed() -> Dict[str, Any]:
+    return {"title": "Webhook connected", "description": "Reupload reports will arrive here.", "color": 0x4F8CFF}
+
+
+def post_webhook(url: str, embed: Dict[str, Any], attachment: Optional[bytes] = None) -> str:
+    payload = {"username": "Asset Reuploader", "embeds": [embed]}
+    try:
+        for attempt in range(2):
+            if attachment:
+                response = requests.post(
+                    url,
+                    data={"payload_json": json.dumps(payload)},
+                    files={"files[0]": ("errors.txt", attachment, "text/plain")},
+                    timeout=30,
+                )
+            else:
+                response = requests.post(url, json=payload, timeout=30)
+            if response.status_code == 429 and attempt == 0:
+                time.sleep(min(float(response.json().get("retry_after", 1)), 10))
+                continue
+            break
+    except (requests.RequestException, ValueError) as e:
+        return f"Could not reach Discord ({type(e).__name__})."
+    if response.status_code in (200, 204):
+        return ""
+    if response.status_code in (401, 404):
+        return "Discord says this webhook does not exist anymore."
+    return f"Discord answered with status {response.status_code}."
 
 
 def time_left(seconds: float) -> str:
@@ -2496,24 +2676,633 @@ def check_box(parent, text: str, variable: tk.BooleanVar, command: Optional[Call
     )
 
 
-class SetupWindow:
-    STATUS = {
-        "idle": ("Not running", MUTED),
-        "checking": ("Checking", WARN),
-        "starting": ("Starting", WARN),
-        "running": ("Running", GOOD),
-    }
+APP_ROOT: Optional[tk.Tk] = None
 
+
+def ease_out(t: float) -> float:
+    return 1 - (1 - t) ** 3
+
+
+def ease_in_out(t: float) -> float:
+    return 2 * t * t if t < 0.5 else 1 - (-2 * t + 2) ** 2 / 2
+
+
+def tween(widget, seconds: float, apply: Callable[[float], None], done: Optional[Callable[[], None]] = None, ease=ease_out):
+    token = object()
+    widget.tween_token = token
+    started = time.time()
+
+    def frame():
+        if not widget.winfo_exists() or widget.tween_token is not token:
+            return
+        progress = min(1.0, (time.time() - started) / seconds)
+        apply(ease(progress))
+        if progress < 1.0:
+            APP_ROOT.after(16, frame)
+        elif done:
+            done()
+
+    frame()
+
+
+def fade(widget, target: float):
+    start = widget.level
+
+    def apply(progress: float):
+        widget.level = start + (target - start) * progress
+        widget.render()
+
+    tween(widget, 0.1, apply, ease=lambda t: t)
+
+
+class GearButton(tk.Canvas):
+    def __init__(self, parent, command):
+        super().__init__(parent, width=32, height=32, bg=parent.cget("bg"), highlightthickness=0, cursor="hand2")
+        self.command = command
+        self.level = 0.0
+        self.bind("<Enter>", lambda e: fade(self, 1.0))
+        self.bind("<Leave>", lambda e: fade(self, 0.0))
+        self.bind("<ButtonRelease-1>", lambda e: self.command() if 0 <= e.x <= 32 and 0 <= e.y <= 32 else None)
+        self.render()
+
+    def render(self):
+        self.delete("all")
+        self.create_polygon(rounded(32, 32, 6), smooth=True, fill=mix(PANEL, LINE, self.level), outline=LINE)
+        ink = mix(MUTED, TEXT, self.level)
+        for tooth in range(8):
+            angle = math.radians(tooth * 45)
+            near, far = 7.5, 11
+            self.create_line(
+                16 + math.cos(angle) * near, 16 + math.sin(angle) * near,
+                16 + math.cos(angle) * far, 16 + math.sin(angle) * far,
+                fill=ink, width=3,
+            )
+        self.create_oval(9, 9, 23, 23, outline=ink, width=3)
+
+
+class Toggle(tk.Canvas):
+    def __init__(self, parent, variable: tk.BooleanVar, command: Optional[Callable[[], None]] = None):
+        super().__init__(parent, width=38, height=20, bg=parent.cget("bg"), highlightthickness=0, cursor="hand2")
+        self.variable = variable
+        self.command = command
+        self.position = 1.0 if variable.get() else 0.0
+        self.bind("<Button-1>", self.flip)
+        self.render()
+
+    def flip(self, event=None):
+        value = not self.variable.get()
+        self.variable.set(value)
+        start, end = self.position, 1.0 if value else 0.0
+
+        def move(progress: float):
+            self.position = start + (end - start) * progress
+            self.render()
+
+        tween(self, 0.12, move)
+        if self.command:
+            self.command()
+
+    def render(self):
+        self.delete("all")
+        track = mix(LINE, ACCENT, self.position)
+        self.create_polygon(rounded(38, 20, 10), smooth=True, fill=track, outline=track)
+        x = 10 + 18 * self.position
+        self.create_oval(x - 7, 3, x + 7, 17, fill="#ffffff", outline="#ffffff")
+
+
+class Segmented(tk.Canvas):
+    HEIGHT = 26
+
+    def __init__(self, parent, options: List[Tuple[str, str]], value: str, command: Callable[[str], None]):
+        measure = tkfont.Font(family=FONT, size=9)
+        widths = [measure.measure(label) + 28 for _, label in options]
+        super().__init__(parent, width=sum(widths) + 1, height=self.HEIGHT + 1, bg=parent.cget("bg"), highlightthickness=0, cursor="hand2")
+        self.options = options
+        self.command = command
+        self.edges = [sum(widths[:i]) for i in range(len(widths) + 1)]
+        self.selected = next((i for i, (key, _) in enumerate(options) if key == value), 0)
+        self.left, self.right = float(self.edges[self.selected]), float(self.edges[self.selected + 1])
+        self.bind("<Button-1>", self.click)
+        self.render()
+
+    def click(self, event):
+        for index in range(len(self.options)):
+            if self.edges[index] <= event.x < self.edges[index + 1] and index != self.selected:
+                self.choose(index)
+
+    def choose(self, index: int):
+        self.selected = index
+        start = (self.left, self.right)
+        end = (float(self.edges[index]), float(self.edges[index + 1]))
+
+        def move(progress: float):
+            self.left = start[0] + (end[0] - start[0]) * progress
+            self.right = start[1] + (end[1] - start[1]) * progress
+            self.render()
+
+        tween(self, 0.14, move)
+        self.command(self.options[index][0])
+
+    def render(self):
+        self.delete("all")
+        self.create_rectangle(0, 0, self.edges[-1], self.HEIGHT, fill=BG, outline=LINE)
+        self.create_rectangle(self.left, 0, self.right, self.HEIGHT, fill=ACCENT, outline=ACCENT)
+        for index, (_, label) in enumerate(self.options):
+            middle = (self.edges[index] + self.edges[index + 1]) / 2
+            covered = self.left < middle < self.right
+            self.create_text(middle, self.HEIGHT / 2, text=label, font=(FONT, 9), fill=readable_on(ACCENT) if covered else MUTED)
+
+
+class SmallEntry(tk.Frame):
+    def __init__(self, parent, variable: tk.StringVar, width: int = 8, show: str = ""):
+        super().__init__(parent, bg=LINE, padx=1, pady=1)
+        self.entry = tk.Entry(
+            self,
+            textvariable=variable,
+            width=width,
+            show=show,
+            bg=BG,
+            fg=TEXT,
+            insertbackground=TEXT,
+            selectbackground=ACCENT,
+            selectforeground=readable_on(ACCENT),
+            relief="flat",
+            highlightthickness=0,
+            font=(FONT, 9),
+        )
+        self.entry.pack(ipady=4, padx=6)
+        self.entry.bind("<FocusIn>", lambda e: self.configure(bg=ACCENT), add="+")
+        self.entry.bind("<FocusOut>", lambda e: self.configure(bg=LINE), add="+")
+
+
+class ThemePicker(tk.Frame):
+    ROW = 26
+
+    def __init__(self, parent, current: str, choose: Callable[[str], None]):
+        super().__init__(parent, bg=PANEL, height=1)
+        self.pack_propagate(False)
+        self.current = current
+        self.choose = choose
+        self.names = list(all_themes())
+        self.total = len(self.names) * self.ROW + 2 + 16
+        self.is_open = False
+        self.pending: Optional[str] = None
+        self.box = tk.Frame(self, bg=LINE, padx=1, pady=1)
+        self.box.pack(fill="x", padx=10, pady=8)
+        self.inner = tk.Frame(self.box, bg=BG)
+        self.inner.pack(fill="x")
+        self.items: List[Tuple[tk.Frame, tk.Label, tk.Label]] = []
+        for name in self.names:
+            row = tk.Frame(self.inner, bg=BG, height=self.ROW, cursor="hand2")
+            row.pack(fill="x")
+            row.pack_propagate(False)
+            label = tk.Label(row, text=name, bg=BG, fg=TEXT, font=(FONT, 10), anchor="w")
+            label.pack(side="left", padx=8)
+            mark = tk.Label(row, text="✓" if name == current else "", bg=BG, fg=TEXT, font=(FONT, 10))
+            mark.pack(side="right", padx=8)
+            for widget in (row, label, mark):
+                widget.bind("<Enter>", lambda e, n=name: self.preview(n))
+                widget.bind("<Leave>", lambda e: self.leave())
+                widget.bind("<Button-1>", lambda e, n=name: self.choose(n))
+            self.items.append((row, label, mark))
+
+    def toggle(self):
+        self.is_open = not self.is_open
+        start = float(self.winfo_height())
+        end = float(self.total if self.is_open else 1)
+        tween(self, 0.16, lambda p: self.configure(height=int(start + (end - start) * p)), ease=ease_in_out)
+
+    def leave(self):
+        self.pending = None
+        APP_ROOT.after(40, self.restore)
+
+    def restore(self):
+        if self.winfo_exists() and self.pending is None:
+            self.paint(None)
+
+    def preview(self, name: str):
+        self.pending = name
+        self.paint(name)
+
+    def paint(self, hovered: Optional[str]):
+        colors = all_themes().get(hovered) if hovered else (BG, PANEL, LINE, TEXT, MUTED, ACCENT)
+        back, _, line, text, _, accent = colors
+        self.box.configure(bg=line)
+        self.inner.configure(bg=back)
+        for name, (row, label, mark) in zip(self.names, self.items):
+            hot = name == hovered
+            fill = accent if hot else back
+            ink = readable_on(accent) if hot else text
+            row.configure(bg=fill)
+            label.configure(bg=fill, fg=ink)
+            mark.configure(bg=fill, fg=ink)
+
+
+class CredentialDialog(tk.Toplevel):
+    def __init__(self, app: "SetupWindow", kind: str):
+        super().__init__(app.root, bg=BG)
+        self.app = app
+        self.kind = kind
+        noun = "cookie" if kind == "cookie" else "API key"
+        self.title("Asset Reuploader")
+        self.resizable(False, False)
+        self.transient(app.root)
+
+        frame = tk.Frame(self, bg=BG, padx=28, pady=24)
+        frame.pack(fill="both", expand=True)
+        text_label(frame, f"New {noun}", 12, weight="bold").pack(fill="x")
+        text_label(frame, "Roblox checks it first. The old one stays if it does not work.", 9, MUTED, wraplength=400).pack(
+            fill="x", pady=(6, 0)
+        )
+        self.value = tk.StringVar()
+        self.field = Field(frame, self.value)
+        self.field.pack(fill="x", pady=(16, 0))
+        self.note = text_label(frame, "", 9, BAD, wraplength=400)
+        self.note.pack(fill="x", pady=(8, 0))
+        row = tk.Frame(frame, bg=BG)
+        row.pack(fill="x", pady=(18, 0))
+        self.save_button = Button(row, "Save", self.save, width=92, height=34)
+        self.save_button.pack(side="right")
+        Button(row, "Cancel", self.destroy, primary=False, width=92, height=34).pack(side="right", padx=(0, 8))
+
+        self.update_idletasks()
+        x = app.root.winfo_rootx() + (app.root.winfo_width() - 460) // 2
+        y = app.root.winfo_rooty() + 120
+        self.geometry(f"460x{self.winfo_reqheight()}+{max(x, 0)}+{max(y, 0)}")
+        self.field.focus()
+        self.bind("<Return>", lambda e: self.save())
+
+    def save(self):
+        value = self.value.get().strip()
+        if not value:
+            self.note.configure(text="Paste the new value first.")
+            return
+        if state.busy:
+            self.note.configure(text="Wait until the running reupload finishes.")
+            return
+        self.note.configure(text="")
+        self.save_button.update_state("Checking...", False)
+        self.others = (self.app.cookie.get().strip(), self.app.api_key.get().strip())
+        threading.Thread(target=self.check, args=(value,), daemon=True).start()
+
+    def check(self, value: str):
+        problem, client = self.app.verify(self.kind, value, self.others)
+        self.app.events.put(("credential_checked", (self, problem, client, value)))
+
+    def failed(self, problem: str):
+        self.note.configure(text=problem)
+        self.save_button.update_state("Save", True)
+
+
+SECTIONS = ["Account", "Upload", "Connection", "Appearance", "General"]
+
+
+class SettingsPage(tk.Frame):
+    SIDE = 140
+
+    def __init__(self, parent, app: "SetupWindow"):
+        super().__init__(parent, bg=BG)
+        self.app = app
+        self.sections: Dict[str, tk.Frame] = {}
+        self.notes: Dict[str, tk.Label] = {}
+        self.active = -1
+
+        bar = tk.Frame(self, bg=BG, height=44)
+        bar.pack(fill="x")
+        bar.pack_propagate(False)
+        back = text_label(bar, "‹ Back", 10, ACCENT, cursor="hand2")
+        back.pack(side="left", padx=(16, 12))
+        back.bind("<Button-1>", lambda e: app.close_settings())
+        text_label(bar, "Settings", 11, weight="bold").pack(side="left")
+        tk.Frame(self, bg=LINE, height=1).pack(fill="x")
+
+        foot = tk.Frame(self, bg=BG, height=30)
+        foot.pack(side="bottom", fill="x")
+        foot.pack_propagate(False)
+        tk.Frame(self, bg=LINE, height=1).pack(side="bottom", fill="x")
+        text_label(foot, f"Asset Reuploader {cached_version()}  ·  Roblox Plugin by kartfr  ·  Executable by fuazki", 8, MUTED).place(
+            relx=0.5, rely=0.5, anchor="center"
+        )
+
+        body = tk.Frame(self, bg=BG)
+        body.pack(fill="both", expand=True)
+        side = tk.Frame(body, bg=PANEL, width=self.SIDE)
+        side.pack(side="left", fill="y")
+        side.pack_propagate(False)
+        tk.Frame(body, bg=LINE, width=1).pack(side="left", fill="y")
+        self.tabs: List[Tuple[tk.Frame, tk.Frame, tk.Label]] = []
+        tk.Frame(side, bg=PANEL, height=10).pack()
+        for name in SECTIONS:
+            tab = tk.Frame(side, bg=PANEL, height=34, cursor="hand2")
+            tab.pack(fill="x")
+            tab.pack_propagate(False)
+            mark = tk.Frame(tab, bg=PANEL, width=2)
+            mark.pack(side="left", fill="y")
+            label = text_label(tab, name, 10, MUTED)
+            label.pack(side="left", padx=14)
+            for widget in (tab, label):
+                widget.bind("<Button-1>", lambda e, n=name: self.go(n))
+            self.tabs.append((tab, mark, label))
+
+        self.canvas = tk.Canvas(body, bg=BG, highlightthickness=0)
+        self.canvas.tween_token = None
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.inner = tk.Frame(self.canvas, bg=BG)
+        self.window = self.canvas.create_window(16, 0, window=self.inner, anchor="nw")
+        self.build_account()
+        self.build_upload()
+        self.build_connection()
+        self.build_appearance()
+        self.build_general()
+        self.spacer = tk.Frame(self.inner, bg=BG, height=1)
+        self.spacer.pack(fill="x")
+        self.canvas.bind("<Configure>", self.layout)
+        self.inner.bind("<Configure>", self.layout)
+        self.bind_all("<MouseWheel>", self.wheel)
+        self.bind_all("<Button-4>", self.wheel)
+        self.bind_all("<Button-5>", self.wheel)
+        self.highlight(0)
+
+    def destroy(self):
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.unbind_all(sequence)
+        super().destroy()
+
+    def layout(self, event=None):
+        width = self.canvas.winfo_width()
+        height = self.canvas.winfo_height()
+        self.canvas.itemconfigure(self.window, width=max(0, width - 32))
+        last = self.sections["General"]
+        self.spacer.configure(height=max(1, height - last.winfo_height() - 24))
+        self.canvas.configure(scrollregion=(0, 0, width, self.inner.winfo_reqheight()))
+
+    def total(self) -> int:
+        return max(1, self.inner.winfo_reqheight())
+
+    def limit(self) -> float:
+        return max(0.0, self.total() - self.canvas.winfo_height())
+
+    def current(self) -> float:
+        return self.canvas.canvasy(0)
+
+    def set_scroll(self, y: float):
+        y = max(0.0, min(self.limit(), y))
+        self.canvas.yview_moveto(y / self.total())
+        self.spy()
+
+    def target_of(self, name: str) -> float:
+        return min(self.limit(), max(0, self.sections[name].winfo_y() - 6))
+
+    def jump(self, name: str):
+        self.layout()
+        self.set_scroll(self.target_of(name))
+
+    def go(self, name: str):
+        start, end = self.current(), self.target_of(name)
+        tween(self.canvas, 0.28, lambda p: self.set_scroll(start + (end - start) * p), ease=ease_in_out)
+
+    def wheel(self, event):
+        step = 1 if (event.num == 4 or getattr(event, "delta", 0) > 0) else -1
+        self.canvas.tween_token = None
+        self.set_scroll(self.current() - step * 56)
+
+    def spy(self):
+        here = self.current()
+        index = 0
+        for number, name in enumerate(SECTIONS):
+            if self.sections[name].winfo_y() <= here + 40:
+                index = number
+        if here >= self.limit() - 2 and self.limit() > 0:
+            index = len(SECTIONS) - 1
+        self.highlight(index)
+
+    def highlight(self, index: int):
+        if index == self.active:
+            return
+        self.active = index
+        for number, (tab, mark, label) in enumerate(self.tabs):
+            on = number == index
+            fill = mix(PANEL, ACCENT, 0.14) if on else PANEL
+            tab.configure(bg=fill)
+            mark.configure(bg=ACCENT if on else fill)
+            label.configure(bg=fill, fg=TEXT if on else MUTED)
+
+    def section(self, name: str) -> tk.Frame:
+        frame = tk.Frame(self.inner, bg=BG)
+        frame.pack(fill="x", pady=(16, 0))
+        text_label(frame, name.upper(), 8, MUTED).pack(fill="x", pady=(0, 5))
+        self.sections[name] = frame
+        return frame
+
+    def row(self, parent, title: str, hint: str = "") -> tk.Frame:
+        box = tk.Frame(parent, bg=PANEL)
+        box.pack(fill="x")
+        inner = tk.Frame(box, bg=PANEL, padx=12, pady=9)
+        inner.pack(fill="x")
+        left = tk.Frame(inner, bg=PANEL)
+        left.pack(side="left")
+        text_label(left, title, 10).pack(fill="x")
+        if hint:
+            text_label(left, hint, 8, MUTED).pack(fill="x")
+        right = tk.Frame(inner, bg=PANEL)
+        right.pack(side="right")
+        tk.Frame(box, bg=LINE, height=1).pack(fill="x")
+        return right
+
+    def note(self, parent, key: str):
+        label = text_label(parent, "", 8, MUTED, wraplength=360)
+        label.pack(fill="x", pady=(4, 0))
+        self.notes[key] = label
+
+    def say(self, key: str, text: str, color: Optional[str] = None):
+        label = self.notes.get(key)
+        if label and label.winfo_exists():
+            label.configure(text=text, fg=color or MUTED)
+
+    def build_account(self):
+        box = self.section("Account")
+        hint = "Saved with Windows DPAPI" if self.app.remember.get() else "Asked again every time you open the app"
+        for kind, title in (("cookie", "Cookie"), ("key", "API key")):
+            right = self.row(box, title, hint)
+            Button(right, "Change", lambda k=kind: CredentialDialog(self.app, k), primary=False, bordered=True, width=76, height=26).pack()
+        right = self.row(box, "Remember my information")
+        Toggle(right, self.app.remember, self.app.remember_changed).pack()
+
+    def build_upload(self):
+        box = self.section("Upload")
+        right = self.row(box, "Search mode")
+        modes = [("normal", "Normal"), ("smart", "Smart"), ("popular", "Popular")]
+        Segmented(right, modes, self.app.mode.get(), self.app.mode_changed).pack()
+        right = self.row(box, "Fast mode", f"{FAST_WORKERS} assets at a time")
+        Toggle(right, self.app.fast, self.app.fast_changed).pack()
+
+    def build_connection(self):
+        box = self.section("Connection")
+        right = self.row(box, "Port", "Must match the port in the plugin")
+        self.port_var = tk.StringVar(value=str(self.app.port))
+        entry = SmallEntry(right, self.port_var, 7)
+        entry.pack()
+        entry.entry.bind("<Return>", lambda e: self.commit_port())
+        entry.entry.bind("<FocusOut>", lambda e: self.commit_port(), add="+")
+        self.note(box, "port")
+
+    def commit_port(self):
+        text = self.port_var.get().strip()
+        if text == str(self.app.port):
+            return
+        if not text.isdigit() or not 1024 <= int(text) <= 49151:
+            self.port_var.set(str(self.app.port))
+            self.say("port", "Use a port between 1024 and 49151.", BAD)
+            return
+        problem = self.app.change_port(int(text))
+        if problem:
+            self.port_var.set(str(self.app.port))
+            self.say("port", problem, BAD)
+        else:
+            self.say("port", "Saved. Use the same port in the plugin.", GOOD)
+
+    def build_appearance(self):
+        box = self.section("Appearance")
+        current = config_data.get("theme", "Dark")
+        right = self.row(box, "Theme")
+        self.picker = ThemePicker(box, current, self.app.set_theme)
+        Button(right, f"{current} ▾", self.picker.toggle, primary=False, bordered=True, width=116, height=26).pack()
+        self.picker.pack(fill="x")
+        right = self.row(box, "Import theme file")
+        Button(right, "Choose file", self.import_theme, primary=False, bordered=True, width=96, height=26).pack()
+        self.note(box, "theme")
+
+    def import_theme(self):
+        path = filedialog.askopenfilename(parent=self, filetypes=[("Theme file", "*.json"), ("All files", "*.*")])
+        if not path:
+            return
+        try:
+            name, colors = theme_from_file(path)
+        except (OSError, ValueError, AttributeError) as e:
+            self.say("theme", f"That file could not be used. {e}", BAD)
+            return
+        if name in THEMES:
+            name += " (imported)"
+        custom_themes[name] = colors
+        save_custom_themes()
+        self.app.set_theme(name)
+
+    def build_general(self):
+        box = self.section("General")
+        right = self.row(box, "Notify me with")
+        choices = [("windows", "Windows notification"), ("webhook", "Webhook")]
+        Segmented(right, choices, config_data.get("notify", "windows"), self.notify_changed).pack()
+        self.alerts = tk.Frame(box, bg=BG)
+        self.alerts.pack(fill="x")
+        self.fill_alerts()
+        self.tray = tk.BooleanVar(value=config_data.get("tray", "1") == "1")
+        right = self.row(box, "Keep running in the tray", "Closing the window leaves it in the system tray")
+        Toggle(right, self.tray, self.tray_changed).pack()
+        right = self.row(box, "Error logs")
+        Button(right, "Open folder", lambda: open_file(STUFF_DIR), primary=False, bordered=True, width=96, height=26).pack(side="left")
+        Button(right, "Clear", self.clear_logs, primary=False, bordered=True, width=64, height=26).pack(side="left", padx=(6, 0))
+        self.note(box, "logs")
+
+    def notify_changed(self, value: str):
+        config_data["notify"] = value
+        save_config()
+        self.fill_alerts()
+
+    def tray_changed(self):
+        config_data["tray"] = "1" if self.tray.get() else "0"
+        save_config()
+
+    def clear_logs(self):
+        remove_file(ERROR_LOG)
+        shutil.rmtree(ERROR_DIR, ignore_errors=True)
+        self.say("logs", "Error logs cleared.", GOOD)
+
+    def fill_alerts(self):
+        for child in self.alerts.winfo_children():
+            child.destroy()
+        if config_data.get("notify", "windows") == "windows":
+            right = self.row(self.alerts, "Only if the job takes longer than")
+            self.after_var = tk.StringVar(value=str(notify_seconds()))
+            entry = SmallEntry(right, self.after_var, 4)
+            entry.pack(side="left")
+            text_label(right, "s", 10, MUTED).pack(side="left", padx=(6, 0))
+            entry.entry.bind("<Return>", lambda e: self.commit_seconds())
+            entry.entry.bind("<FocusOut>", lambda e: self.commit_seconds(), add="+")
+            return
+        right = self.row(self.alerts, "Webhook URL", "Saved with Windows DPAPI")
+        self.webhook_var = tk.StringVar(value=config_data.get("webhook", ""))
+        entry = SmallEntry(right, self.webhook_var, 15, show="•")
+        entry.pack(side="left")
+        entry.entry.bind("<FocusIn>", lambda e: entry.entry.configure(show=""), add="+")
+        entry.entry.bind("<FocusOut>", lambda e: (entry.entry.configure(show="•"), self.commit_webhook()), add="+")
+        entry.entry.bind("<Return>", lambda e: self.commit_webhook())
+        Button(right, "Test", self.test_webhook, primary=False, bordered=True, width=56, height=26).pack(side="left", padx=(6, 0))
+        self.note(self.alerts, "webhook")
+        self.every = tk.BooleanVar(value=config_data.get("webhook_every", "1") == "1")
+        right = self.row(self.alerts, "Send for every job", "Off: only when something failed")
+        Toggle(right, self.every, self.webhook_options_changed).pack()
+        self.attach = tk.BooleanVar(value=config_data.get("webhook_attach", "1") == "1")
+        right = self.row(self.alerts, "Attach error log on failures")
+        Toggle(right, self.attach, self.webhook_options_changed).pack()
+
+    def commit_seconds(self):
+        text = self.after_var.get().strip()
+        if text.isdigit() and 0 <= int(text) <= 3600:
+            config_data["notify_after"] = text
+            save_config()
+        else:
+            self.after_var.set(str(notify_seconds()))
+
+    def webhook_options_changed(self):
+        config_data["webhook_every"] = "1" if self.every.get() else "0"
+        config_data["webhook_attach"] = "1" if self.attach.get() else "0"
+        save_config()
+
+    def commit_webhook(self) -> bool:
+        url = self.webhook_var.get().strip()
+        if url == config_data.get("webhook", ""):
+            return webhook_valid(url) or not url
+        if url and not webhook_valid(url):
+            self.say("webhook", "That does not look like a Discord webhook URL.", BAD)
+            return False
+        config_data["webhook"] = url
+        if self.app.remember.get() and not save_secret(WEBHOOK_FILE, url):
+            self.say("webhook", "Could not save it securely. It works until you close the app.", WARN)
+        else:
+            self.say("webhook", "Saved." if url else "Removed.", MUTED)
+        return True
+
+    def test_webhook(self):
+        if not self.commit_webhook() or not config_data.get("webhook"):
+            if not config_data.get("webhook"):
+                self.say("webhook", "Paste a webhook URL first.", BAD)
+            return
+        self.say("webhook", "Sending...", MUTED)
+        threading.Thread(target=self.send_test, args=(config_data["webhook"],), daemon=True).start()
+
+    def send_test(self, url: str):
+        problem = post_webhook(url, test_embed())
+        self.app.events.put(("webhook_note", problem))
+
+
+class SetupWindow:
     def __init__(self, root: tk.Tk):
+        global APP_ROOT
+        APP_ROOT = root
         self.root = root
-        self.events: "queue.Queue[Tuple[str, str]]" = queue.Queue()
+        self.events: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
         self.client: Optional[RobloxClient] = None
         self.server: Optional[HTTPServer] = None
         self.phase = "idle"
         self.index = 0
+        self.settings: Optional[SettingsPage] = None
 
         load_config()
-        self.port = int(config_data.get("port", "38073"))
+        apply_saved_theme()
+        try:
+            self.port = int(config_data.get("port", "38073"))
+        except ValueError:
+            self.port = int(DEFAULT_CONFIG["port"])
         sys.stdout = sys.stderr = LogRelay(record)
         self.total = self.done = self.failed = 0
         self.batch_started = 0.0
@@ -2524,23 +3313,38 @@ class SetupWindow:
 
         self.cookie = tk.StringVar(value=load_secret(COOKIE_FILE))
         self.api_key = tk.StringVar(value=config_data.get("api_key", ""))
-        self.mode = tk.StringVar(value="smart")
+        self.mode = tk.StringVar(value=config_data.get("mode", "smart"))
         self.fast = tk.BooleanVar(value=config_data.get("fast") == "1")
         self.remember = tk.BooleanVar(value=config_data.get("remember") != "0")
 
         root.title("Asset Reuploader")
-        root.configure(bg=BG)
         root.resizable(False, False)
         apply_icon(root)
         root.protocol("WM_DELETE_WINDOW", self.close)
         place_window(root, 560, 540)
 
-        self.stepper = Stepper(root, 4)
-        self.stepper.pack(anchor="w", padx=32, pady=(28, 0))
-        self.footer = tk.Frame(root, bg=BG, height=38)
+        self.build_ui()
+        state.listener = lambda kind, value: self.events.put((kind, value))
+        self.poll()
+        threading.Thread(target=self.look_for_update, daemon=True).start()
+        if self.remember.get() and self.cookie.get().strip() and self.api_key.get().strip():
+            self.start_saved()
+        else:
+            self.show(0)
+
+    def build_ui(self):
+        root = self.root
+        root.configure(bg=BG)
+        self.shell = tk.Frame(root, bg=BG)
+        self.shell.pack(fill="both", expand=True)
+        GearButton(self.shell, self.open_settings).place(relx=1.0, x=-18, y=8, anchor="ne")
+
+        self.stepper = Stepper(self.shell, 4)
+        self.stepper.pack(anchor="w", padx=32, pady=(48, 0))
+        self.footer = tk.Frame(self.shell, bg=BG, height=38)
         self.footer.pack_propagate(False)
         self.footer.pack(side="bottom", fill="x", padx=32, pady=(0, 26))
-        self.body = tk.Frame(root, bg=BG)
+        self.body = tk.Frame(self.shell, bg=BG)
         self.body.pack(fill="both", expand=True, padx=32, pady=(26, 14))
 
         self.back = Button(self.footer, "Back", self.go_back, primary=False, width=88)
@@ -2549,10 +3353,134 @@ class SetupWindow:
         text_label(self.footer, f"v{cached_version()}", 9, MUTED).place(relx=0.5, rely=0.5, anchor="center")
 
         self.pages = [self.cookie_page(), self.key_page(), self.mode_page(), self.run_page()]
-        self.show(0)
-        state.listener = lambda kind, value: self.events.put((kind, value))
-        self.poll()
-        threading.Thread(target=self.look_for_update, daemon=True).start()
+
+    def status_style(self) -> Tuple[str, str]:
+        return {
+            "idle": ("Not running", MUTED),
+            "checking": ("Checking", WARN),
+            "starting": ("Starting", WARN),
+            "running": ("Running", GOOD),
+        }[self.phase]
+
+    def rebuild(self, section: Optional[str] = None):
+        assets = self.assets
+        kept = (assets.rows, assets.index, assets.offset, assets.scroll, assets.limited_until)
+        headline = self.headline.cget("text")
+        summary = self.summary.cget("text")
+        warned = self.summary.cget("fg") == WARN
+        with_link = bool(self.log_link.winfo_manager())
+        self.settings = None
+        self.shell.destroy()
+        self.build_ui()
+        self.assets.rows, self.assets.index, self.assets.offset, self.assets.scroll, self.assets.limited_until = kept
+        self.assets.dirty = True
+        self.headline.configure(text=headline)
+        self.summary.configure(text=summary, fg=WARN if warned else MUTED)
+        if with_link:
+            self.log_link.pack(side="right")
+        self.show(self.index)
+        if section:
+            self.open_settings(section, animate=False)
+
+    def open_settings(self, section: Optional[str] = None, animate: bool = True):
+        if self.settings:
+            return
+        width = self.root.winfo_width()
+        page = SettingsPage(self.shell, self)
+        self.settings = page
+        page.place(x=width if animate else 0, y=0, relwidth=1, relheight=1)
+        page.tkraise()
+        if section:
+            page.update_idletasks()
+            page.jump(section)
+        if animate:
+            tween(page, 0.22, lambda p: page.place_configure(x=int(width * (1 - p))))
+
+    def close_settings(self):
+        page = self.settings
+        if not page:
+            return
+        width = self.root.winfo_width()
+
+        def finish():
+            page.destroy()
+            self.settings = None
+            self.refresh()
+
+        tween(page, 0.2, lambda p: page.place_configure(x=int(width * p)), finish, ease=ease_in_out)
+
+    def set_theme(self, name: str):
+        config_data["theme"] = name
+        save_config()
+        apply_colors(all_themes().get(name, THEMES["Dark"]))
+        self.rebuild("Appearance")
+
+    def mode_changed(self, value: str):
+        global SEARCH_MODE
+        self.mode.set(value)
+        SEARCH_MODE = value
+        config_data["mode"] = value
+        save_config()
+
+    def fast_changed(self):
+        global FAST_MODE
+        FAST_MODE = self.fast.get()
+        config_data["fast"] = "1" if FAST_MODE else "0"
+        save_config()
+
+    def change_port(self, port: int) -> str:
+        if state.busy:
+            return "Wait until the running reupload finishes."
+        if self.server:
+            try:
+                fresh = HTTPServer(("127.0.0.1", port), ReuploaderRequestHandler)
+            except OSError:
+                return f"Port {port} is busy."
+            old, self.server = self.server, fresh
+            threading.Thread(target=self.swap_server, args=(old, fresh), daemon=True).start()
+        self.port = port
+        config_data["port"] = str(port)
+        save_config()
+        self.refresh()
+        return ""
+
+    @staticmethod
+    def swap_server(old: HTTPServer, fresh: HTTPServer):
+        old.shutdown()
+        old.server_close()
+        fresh.serve_forever()
+
+    def verify(self, kind: str, value: str, current: Tuple[str, str]) -> Tuple[str, Optional[RobloxClient]]:
+        cookie = value if kind == "cookie" else current[0]
+        key = value if kind == "key" else current[1]
+        if kind == "key":
+            problem = check_api_key(key)
+            if problem:
+                return problem, None
+        try:
+            return "", RobloxClient(cookie, key)
+        except Exception as e:
+            return str(e), None
+
+    def accept_credentials(self, kind: str, value: str, client: RobloxClient):
+        if kind == "cookie":
+            self.cookie.set(value)
+        else:
+            self.api_key.set(value)
+            config_data["api_key"] = value
+        self.client = client
+        ReuploaderRequestHandler.client = client
+        if self.remember.get():
+            store_secret(COOKIE_FILE if kind == "cookie" else KEY_FILE, value)
+
+    def start_saved(self):
+        self.show(3)
+        self.set_phase("checking")
+        threading.Thread(
+            target=self.check_worker,
+            args=(self.cookie.get().strip(), self.api_key.get().strip(), True, True),
+            daemon=True,
+        ).start()
 
     def cookie_page(self) -> tk.Frame:
         page = tk.Frame(self.body, bg=BG)
@@ -2598,7 +3526,12 @@ class SetupWindow:
 
     def remember_changed(self):
         config_data["remember"] = "1" if self.remember.get() else "0"
-        if not self.remember.get():
+        if self.remember.get():
+            saved = ((COOKIE_FILE, self.cookie.get()), (KEY_FILE, self.api_key.get()), (WEBHOOK_FILE, config_data.get("webhook", "")))
+            for name, value in saved:
+                if value.strip():
+                    store_secret(name, value)
+        else:
             forget_secrets()
         save_config()
 
@@ -2651,7 +3584,14 @@ class SetupWindow:
         for page in self.pages:
             page.pack_forget()
         self.pages[index].pack(fill="both", expand=True)
-        self.stepper.set(index)
+        if index == 3:
+            self.stepper.pack_forget()
+            self.body.pack_configure(pady=(18, 14))
+        else:
+            if not self.stepper.winfo_manager():
+                self.stepper.pack(anchor="w", padx=32, pady=(48, 0), before=self.body)
+            self.body.pack_configure(pady=(26, 14))
+            self.stepper.set(index)
         self.refresh()
         if index == 0:
             self.cookie_field.focus()
@@ -2674,7 +3614,7 @@ class SetupWindow:
             self.back.pack_forget()
         self.back.update_state(enabled=not busy)
 
-        text, color = self.STATUS[self.phase]
+        text, color = self.status_style()
         self.status.configure(text=text)
         self.dot.delete("all")
         self.dot.create_oval(1, 1, 9, 9, fill=color, outline=color)
@@ -2710,11 +3650,11 @@ class SetupWindow:
         self.forward.update_state("Checking...", False)
         threading.Thread(
             target=self.check_worker,
-            args=(self.cookie.get().strip(), self.api_key.get().strip(), self.remember.get()),
+            args=(self.cookie.get().strip(), self.api_key.get().strip(), self.remember.get(), False),
             daemon=True,
         ).start()
 
-    def check_worker(self, cookie: str, key: str, remember: bool):
+    def check_worker(self, cookie: str, key: str, remember: bool, direct: bool):
         problem = check_api_key(key)
         if problem:
             self.events.put(("rejected", problem))
@@ -2725,19 +3665,21 @@ class SetupWindow:
             self.events.put(("rejected", str(e)))
             return
         config_data["api_key"] = key
-        if remember:
-            store_secret(COOKIE_FILE, cookie)
-            store_secret(KEY_FILE, key)
-        else:
-            forget_secrets()
-        save_config()
-        self.events.put(("accepted", ""))
+        if not direct:
+            if remember:
+                store_secret(COOKIE_FILE, cookie)
+                store_secret(KEY_FILE, key)
+            else:
+                forget_secrets()
+            save_config()
+        self.events.put(("accepted", "direct" if direct else ""))
 
     def start_server(self):
         global SEARCH_MODE, FAST_MODE
         SEARCH_MODE = self.mode.get()
         FAST_MODE = self.fast.get()
         config_data["fast"] = "1" if FAST_MODE else "0"
+        config_data["mode"] = SEARCH_MODE
         save_config()
         self.set_phase("starting")
         self.show(3)
@@ -2852,6 +3794,28 @@ class SetupWindow:
             self.assets.dirty = True
             self.show_counter(False, "")
 
+    def announce(self, headline: str, summary: str, stopped: str):
+        took = time.time() - self.batch_started
+        if config_data.get("notify") == "webhook":
+            url = config_data.get("webhook", "")
+            if not url or not (self.failed or config_data.get("webhook_every", "1") == "1"):
+                return
+            report = self.failure_report() if self.failed and config_data.get("webhook_attach", "1") == "1" else None
+            embed = report_embed(state.asset_type, self.done - self.failed, self.failed, took, self.reasons, stopped)
+            threading.Thread(target=self.send_report, args=(url, embed, report), daemon=True).start()
+        elif took > notify_seconds():
+            notify(headline, summary)
+
+    def failure_report(self) -> bytes:
+        parts = [read_text(row["path"]) for row in self.assets.rows if row["status"] == "failed" and row["path"]]
+        return "\n\n".join(parts).encode("utf-8", errors="replace")[:7_000_000]
+
+    @staticmethod
+    def send_report(url: str, embed: Dict[str, Any], report: Optional[bytes]):
+        problem = post_webhook(url, embed, report)
+        if problem:
+            log_error(f"webhook: {problem}")
+
     def show_counter(self, ended: bool, stopped: str):
         uploaded = self.done - self.failed
         if not ended:
@@ -2880,8 +3844,8 @@ class SetupWindow:
         self.summary.configure(text=summary, fg=MUTED)
         if ended and (self.failed or stopped):
             self.log_link.pack(side="right")
-        if ended and time.time() - self.batch_started > NOTIFY_AFTER:
-            notify(headline, summary)
+        if ended:
+            self.announce(headline, summary, stopped)
 
     def poll(self):
         try:
@@ -2895,8 +3859,24 @@ class SetupWindow:
                     self.restore()
                     self.quit_app()
                 elif kind == "accepted":
-                    self.set_phase("idle")
-                    self.show(2)
+                    if value == "direct":
+                        self.start_server()
+                    else:
+                        self.set_phase("idle")
+                        self.show(2)
+                elif kind == "credential_checked":
+                    dialog, problem, client, text = value
+                    if dialog.winfo_exists():
+                        if problem:
+                            dialog.failed(problem)
+                        else:
+                            self.accept_credentials(dialog.kind, text, client)
+                            dialog.destroy()
+                            if self.settings:
+                                self.rebuild("Account")
+                elif kind == "webhook_note":
+                    if self.settings and self.settings.winfo_exists():
+                        self.settings.say("webhook", value or "Sent. Check the channel.", BAD if value else GOOD)
                 elif kind == "rejected":
                     self.set_phase("idle")
                     self.cookie_note.configure(text=value)
@@ -2916,7 +3896,7 @@ class SetupWindow:
         self.root.after(100, self.poll)
 
     def close(self):
-        if self.phase == "running" and os.name == "nt":
+        if self.phase == "running" and os.name == "nt" and config_data.get("tray", "1") == "1":
             tray = Tray(lambda: self.events.put(("tray_open", "")), lambda: self.events.put(("tray_exit", "")))
             if tray.ok:
                 self.tray = tray
@@ -3010,7 +3990,7 @@ class StepList(tk.Canvas):
             y = (number % PAGE_SIZE) * STEP_GAP + STEP_GAP // 2
             done = number < self.shown
             active = number == self.shown
-            color = MUTED if done else TEXT if active else "#5b606b"
+            color = MUTED if done else TEXT if active else mix(BG, MUTED, 0.6)
             item = self.create_text(
                 0, y, text=self.labels[number], anchor="w", fill=mix(BG, color, alpha),
                 font=(FONT, 11, "bold" if active else "normal"),
@@ -3182,8 +4162,23 @@ def bring_to_front(root: tk.Tk):
     root.focus_force()
 
 
+def apply_saved_theme():
+    load_custom_themes()
+    parser = configparser.ConfigParser()
+    name = "Dark"
+    try:
+        parser.read(user_path(CONFIG_FILE), encoding="utf-8")
+        name = parser["DEFAULT"].get("theme", name)
+    except (configparser.Error, KeyError, OSError):
+        pass
+    apply_colors(all_themes().get(name, THEMES["Dark"]))
+
+
 def run_installer(mode: str):
+    global APP_ROOT
+    apply_saved_theme()
     root = tk.Tk()
+    APP_ROOT = root
     InstallWindow(root, mode, plan(mode))
     if mode == "update":
         bring_to_front(root)
@@ -3194,6 +4189,7 @@ def run_installer(mode: str):
 
 
 def run_app():
+    apply_saved_theme()
     root = tk.Tk()
     SetupWindow(root)
     root.mainloop()
