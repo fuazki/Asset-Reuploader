@@ -606,15 +606,22 @@ end
 
 function App:buildReplace()
 	local content = self.content
+	local color = View.colors()
 	text(content, "Replace IDs from a JSON file exported by the app.", {
 		Position = UDim2.fromOffset(12, 10),
 		Size = UDim2.new(1, -24, 0, 20),
 	})
-	self.replaceNote = text(content, "", { Position = UDim2.fromOffset(12, 70), Size = UDim2.new(1, -24, 0, 20) })
-	button(content, "Choose file", { Position = UDim2.fromOffset(12, 38) }, function() self:replaceFromFile() end, true)
+	button(content, "Choose file", { Position = UDim2.fromOffset(12, 38) }, function() self:replaceFromFile(false) end, true)
+
+	text(content, "UNDO A REUPLOAD", { Position = UDim2.fromOffset(12, 86), Size = UDim2.new(1, -24, 0, 18), TextColor3 = color.dim })
+	text(content, "Pick a backup file to put the old IDs back.", { Position = UDim2.fromOffset(12, 108), Size = UDim2.new(1, -24, 0, 20) })
+	button(content, "Choose backup", { Position = UDim2.fromOffset(12, 136), Size = UDim2.fromOffset(120, 24) }, function()
+		self:replaceFromFile(true)
+	end)
+	self.replaceNote = text(content, "", { Position = UDim2.fromOffset(12, 172), Size = UDim2.new(1, -24, 0, 20) })
 end
 
-function App:replaceFromFile()
+function App:replaceFromFile(undo: boolean)
 	local file: any = StudioService:PromptImportFile({ "json" })
 	if not file then return end
 
@@ -630,6 +637,14 @@ function App:replaceFromFile()
 		end
 	end
 
+	if undo then
+		local reversed = {}
+		for _, pair in idPairs do
+			table.insert(reversed, { oldId = pair.newId, newId = pair.oldId })
+		end
+		idPairs = reversed
+	end
+
 	local whitelist = { "Animation", "Sound", "MeshPart", "CharacterMesh", "SpecialMesh" }
 	for className in ImageProperties do
 		table.insert(whitelist, className)
@@ -641,10 +656,17 @@ function App:replaceFromFile()
 		table.insert(whitelist, "IntValue")
 	end
 
-	self.replaceNote.Text = "Replacing..."
-	local found = AssetIdFilter.filterInstances({ WhitelistedInstances = whitelist, Instances = game:GetDescendants() })
-	AssetIdFilter.replaceIds(found, idPairs :: any)
-	self.replaceNote.Text = "Finished replacing IDs."
+	self.replaceNote.Text = if undo then "Restoring..." else "Replacing..."
+	local done, problem = pcall(function()
+		local found = AssetIdFilter.filterInstances({ WhitelistedInstances = whitelist, Instances = game:GetDescendants() })
+		AssetIdFilter.replaceIds(found, idPairs :: any)
+	end)
+	if not done then
+		warn("Asset Reuploader:", problem)
+		self.replaceNote.Text = "Something went wrong. See Output."
+		return
+	end
+	self.replaceNote.Text = if undo then `{#idPairs} IDs restored.` else "Finished replacing IDs."
 end
 
 function App:buildSettings()
@@ -725,10 +747,23 @@ function App:buildSettings()
 	end
 
 	heading("THEME")
-	for id, theme in Theme.getThemes() do
+	local themeIds = {}
+	for id in Theme.getThemes() do
+		table.insert(themeIds, id)
+	end
+	table.sort(themeIds, function(a, b)
+		local first, second = Theme.getThemes()[a].Name, Theme.getThemes()[b].Name
+		if first == second then return a < b end
+		return first < second
+	end)
+	for _, id in themeIds do
+		local theme = Theme.getThemes()[id]
 		local label = if id == Theme.get().Id then `{theme.Name}  ✓` else theme.Name
 		button(scroll, label, { Size = UDim2.fromOffset(240, 22), LayoutOrder = nextOrder() }, function()
-			Theme.set(id)
+			if not pcall(Theme.set, id) then
+				self.settingsNote.Text = "That theme is broken. Remove it by choosing another."
+				return
+			end
 			self:build()
 		end)
 	end
@@ -905,6 +940,12 @@ local ImageProperties = require("./ImageProperties")
 
 local WORKERS = 6
 
+local function swap(value: string, oldId: number, newId: number): string
+	local pattern = string.format("%%f[%%d]%d%%f[%%D]", oldId)
+	local result = string.gsub(value, pattern, string.format("%d", newId))
+	return result
+end
+
 local function setScriptIds(scriptInstance: LuaSourceContainer, idsToChange: { IdPair })
 	local source = scriptInstance.Source
 	if not source then
@@ -915,7 +956,7 @@ local function setScriptIds(scriptInstance: LuaSourceContainer, idsToChange: { I
 	for _, idPair in idsToChange do
 		local oldId = idPair.oldId
 		local newId = idPair.newId
-		source = string.gsub(source, `%f[%d]{oldId}%f[%D]`, tostring(newId))
+		source = swap(source, oldId, newId)
 	end
 
 	if #source > 200_000 then
@@ -926,11 +967,11 @@ local function setScriptIds(scriptInstance: LuaSourceContainer, idsToChange: { I
 end
 
 local function setAnimationId(animation: Animation, oldId: number, newId: number)
-	animation.AnimationId = string.gsub(animation.AnimationId, tostring(oldId), tostring(newId))
+	animation.AnimationId = swap(animation.AnimationId, oldId, newId)
 end
 
 local function setSoundId(sound: Sound, oldId: number, newId: number)
-	sound.SoundId = string.gsub(sound.SoundId, tostring(oldId), tostring(newId))
+	sound.SoundId = swap(sound.SoundId, oldId, newId)
 end
 
 local function setNumberValueId(numValue: NumberValue | IntValue, _: number, newId: number)
@@ -938,7 +979,7 @@ local function setNumberValueId(numValue: NumberValue | IntValue, _: number, new
 end
 
 local function setStringValueIds(strValue: StringValue, oldId: number, newId: number)
-	strValue.Value = string.gsub(strValue.Value, tostring(oldId), tostring(newId))
+	strValue.Value = swap(strValue.Value, oldId, newId)
 end
 
 local function setCharacterMesh(characterMesh: CharacterMesh, _: number, newId: number)
@@ -972,7 +1013,7 @@ local function setMeshPart(meshPart: MeshPart, oldId: number, newId: number)
 end
 
 local function setSpecialMesh(specialMesh: SpecialMesh, oldId: number, newId: number)
-	specialMesh.MeshId = string.gsub(specialMesh.MeshId, tostring(oldId), tostring(newId))
+	specialMesh.MeshId = swap(specialMesh.MeshId, oldId, newId)
 end
 
 local function setImageIds(properties: { string }): (instance: any, oldId: number, newId: number) -> ()
@@ -981,7 +1022,7 @@ local function setImageIds(properties: { string }): (instance: any, oldId: numbe
 			local value = instance[property]
 			if typeof(value) ~= "string" then continue end
 
-			instance[property] = string.gsub(value, tostring(oldId), tostring(newId))
+			instance[property] = swap(value, oldId, newId)
 		end
 	end
 end
@@ -1640,7 +1681,7 @@ end
 
 local function getFont(rawThemeFont: { any } | string): Font
 	if type(rawThemeFont) == "string" then return Font.fromName(rawThemeFont) end
-	assert(#rawThemeFont > 3, "font options is too large")
+	assert(#rawThemeFont <= 3, "font options is too large")
 
 	local name, weight, style = table.unpack(rawThemeFont)
 		
@@ -1648,7 +1689,7 @@ local function getFont(rawThemeFont: { any } | string): Font
 	assert(weightEnum, "font has invalid weight")
 
 	local styleEnum: Enum.FontStyle? = Enum.FontStyle:FromName(style)
-	assert(styleEnum, "font has invalid weight")
+	assert(styleEnum, "font has invalid style")
 
 	return Font.fromName(name, weightEnum, styleEnum)
 end
@@ -1741,8 +1782,7 @@ function Theme.init(currentPlugin: Plugin)
 	end
 
 	local savedThemeId = plugin:GetSetting("CurrentTheme")
-	if themes[savedThemeId] then
-		Theme.set(savedThemeId)
+	if themes[savedThemeId] and pcall(Theme.set, savedThemeId) then
 		return
 	end
 
@@ -1773,10 +1813,10 @@ function Theme.add(rawTheme: RawTheme): string
 	while themes[id] do 
 		id = HttpService:GenerateGUID(false) 
 	end
-	themes[id] = rawTheme
 
 	local success, result = pcall(normalizeRawTheme, rawTheme, id)
 	assert(success, result)
+	themes[id] = rawTheme
 
 	save()
 	return id
@@ -1815,7 +1855,7 @@ return Theme
 						<int64 name="SourceAssetId">-1</int64>
 						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					</Properties>
-				</Item><Item class="ModuleScript" referent="RBXA596EC631AB94B3F8DE6C4838A344DA9">
+				</Item><Item class="ModuleScript" referent="RBX58E23C88D162479595D8995F952CB955">
 					<Properties>
 						<Content name="LinkedSource"><null/></Content>
 						<ProtectedString name="Source"><![CDATA[--!strict
@@ -2049,7 +2089,7 @@ View.detailsWidth = DETAILS
 
 return View
 ]]></ProtectedString>
-						<string name="ScriptGuid">{376BB4E3-837D-476C-9143-775AFEDA1E81}</string>
+						<string name="ScriptGuid">{FB4DD701-F96A-41F6-B0E7-F4EEE3F2AE0A}</string>
 						<BinaryString name="AttributesSerialize"/>
 						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
 						<bool name="DefinesCapabilities">false</bool>
@@ -2057,7 +2097,7 @@ return View
 						<int64 name="SourceAssetId">-1</int64>
 						<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					</Properties>
-				</Item><Item class="ModuleScript" referent="RBXE6EF3FDA7E3E436893756EB7BF58A779">
+				</Item><Item class="ModuleScript" referent="RBX192D7E94DFB7488493C3896AC5CE0D34">
 					<Properties>
 						<Content name="LinkedSource"><null/></Content>
 						<ProtectedString name="Source"><![CDATA[--!strict
@@ -2270,7 +2310,7 @@ end
 
 return Scanner
 ]]></ProtectedString>
-						<string name="ScriptGuid">{B7E29891-3790-4112-BBBE-3B8A9F53913A}</string>
+						<string name="ScriptGuid">{7705233F-4B91-4194-85B8-6620FFB963B1}</string>
 						<BinaryString name="AttributesSerialize"/>
 						<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
 						<bool name="DefinesCapabilities">false</bool>
@@ -2283,7 +2323,7 @@ return Scanner
 		</Item>
 		<Item class="StringValue" referent="RBXBEF7ACAB657B40909F39A5158A12EFBB">
 			<Properties>
-				<string name="Value">1.6.1</string>
+				<string name="Value">1.7.0</string>
 				<BinaryString name="AttributesSerialize"/>
 				<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
 				<bool name="DefinesCapabilities">false</bool>

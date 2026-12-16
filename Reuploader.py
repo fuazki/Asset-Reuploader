@@ -43,7 +43,7 @@ def request_pause():
     time.sleep(FAST_REQ_DELAY if FAST_MODE else REQUEST_DELAY)
 
 
-VERSION = "1.9.0"
+VERSION = "2.0.0"
 UPDATE_REPO = "fuazki/Asset-Reuploader"
 UPDATE_BRANCH = "main"
 
@@ -67,6 +67,9 @@ DEFAULT_CONFIG = {
     "webhook_every": "1",
     "webhook_attach": "1",
     "tray": "1",
+    "backup": "1",
+    "widget": "1",
+    "widget_box": "",
 }
 SAVED_KEYS = [key for key in DEFAULT_CONFIG if key not in ("api_key", "webhook")]
 
@@ -99,6 +102,21 @@ def user_dir() -> str:
     else:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     return os.path.join(base, "AssetReuploader")
+
+
+def backup_dir() -> str:
+    return os.path.join(user_dir(), "Backups")
+
+
+def backup_summary() -> str:
+    try:
+        names = [n for n in os.listdir(backup_dir()) if n.endswith(".json")]
+        size = sum(os.path.getsize(os.path.join(backup_dir(), n)) for n in names)
+    except OSError:
+        return "No backups yet"
+    if not names:
+        return "No backups yet"
+    return f"{len(names)} file{'s' if len(names) != 1 else ''}, {max(1, size // 1024)} KB"
 
 
 def user_path(name: str) -> str:
@@ -736,6 +754,7 @@ class ReuploadState:
         self.finished = True
         self.export_json = False
         self.exported_json_name = ""
+        self.backup_name = ""
         self.response_history: List[Dict[str, int]] = []
         self.export_history: List[Dict[str, int]] = []
         self.lock = threading.Lock()
@@ -747,9 +766,10 @@ class ReuploadState:
             item = {"oldId": old_id, "newId": new_id}
             self.response_history.append(item)
             self.export_history.append(item)
-            if self.export_json and self.exported_json_name:
+            targets = [self.backup_name, self.exported_json_name if self.export_json else ""]
+            for target in filter(None, targets):
                 try:
-                    with open(self.exported_json_name, "w", encoding="utf-8") as f:
+                    with open(target, "w", encoding="utf-8") as f:
                         json.dump(self.export_history, f, indent=4)
                 except Exception as e:
                     print(f"history JSON write failed: {type(e).__name__}: {e}")
@@ -1345,6 +1365,15 @@ class ReuploaderRequestHandler(BaseHTTPRequestHandler):
                 t_str = time.strftime("%Y-%m-%d_%H-%M-%S")
                 os.makedirs(EXPORT_DIR, exist_ok=True)
                 state.exported_json_name = os.path.join(EXPORT_DIR, f"Output_{asset_type}_{t_str}.json")
+
+            state.backup_name = ""
+            if config_data.get("backup", "1") == "1":
+                try:
+                    os.makedirs(backup_dir(), exist_ok=True)
+                    stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
+                    state.backup_name = os.path.join(backup_dir(), f"Backup_{asset_type}_{stamp}.json")
+                except OSError:
+                    pass
 
             state.busy = True
             state.finished = False
@@ -3203,6 +3232,21 @@ class SettingsPage(tk.Frame):
         Button(right, "Clear", self.clear_logs, primary=False, bordered=True, width=64, height=26).pack(side="left", padx=(6, 0))
         self.note(box, "logs")
 
+        text_label(box, "BACKUPS", 8, MUTED).pack(fill="x", pady=(16, 5))
+        self.backup = tk.BooleanVar(value=config_data.get("backup", "1") == "1")
+        right = self.row(box, "Keep a backup of every job", "Old and new IDs saved so the plugin can undo a reupload")
+        Toggle(right, self.backup, self.backup_changed).pack()
+        right = self.row(box, "Backups")
+        Button(right, "Open folder", self.open_backups, primary=False, bordered=True, width=96, height=26).pack(side="left")
+        Button(right, "Clear", self.clear_backups, primary=False, bordered=True, width=64, height=26).pack(side="left", padx=(6, 0))
+        self.note(box, "backups")
+        self.say("backups", backup_summary())
+
+        text_label(box, "WIDGET", 8, MUTED).pack(fill="x", pady=(16, 5))
+        self.widget = tk.BooleanVar(value=config_data.get("widget", "1") == "1")
+        right = self.row(box, "Show mini widget in the background", "Only while a job runs and this window is not focused")
+        Toggle(right, self.widget, self.widget_changed).pack()
+
     def notify_changed(self, value: str):
         config_data["notify"] = value
         save_config()
@@ -3210,6 +3254,22 @@ class SettingsPage(tk.Frame):
 
     def tray_changed(self):
         config_data["tray"] = "1" if self.tray.get() else "0"
+        save_config()
+
+    def backup_changed(self):
+        config_data["backup"] = "1" if self.backup.get() else "0"
+        save_config()
+
+    def open_backups(self):
+        os.makedirs(backup_dir(), exist_ok=True)
+        open_file(backup_dir())
+
+    def clear_backups(self):
+        shutil.rmtree(backup_dir(), ignore_errors=True)
+        self.say("backups", "Backups cleared.", GOOD)
+
+    def widget_changed(self):
+        config_data["widget"] = "1" if self.widget.get() else "0"
         save_config()
 
     def clear_logs(self):
@@ -3285,6 +3345,127 @@ class SettingsPage(tk.Frame):
         self.app.events.put(("webhook_note", problem))
 
 
+def left_text(seconds: float) -> str:
+    if seconds >= 90:
+        return f"~{round(seconds / 60)} min left"
+    return f"~{max(1, round(seconds))} s left"
+
+
+class MiniWidget(tk.Toplevel):
+    DEFAULT = (260, 76)
+    SMALLEST = (210, 64)
+    LARGEST = (560, 160)
+
+    def __init__(self, app: "SetupWindow"):
+        super().__init__(app.root, bg=BG)
+        self.app = app
+        self.withdraw()
+        self.title("Asset Reuploader")
+        self.attributes("-topmost", True)
+        if os.name == "nt":
+            self.attributes("-toolwindow", True)
+        self.minsize(*self.SMALLEST)
+        self.maxsize(*self.LARGEST)
+        self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, cursor="hand2")
+        self.canvas.pack(fill="both", expand=True)
+        self.canvas.bind("<ButtonRelease-1>", lambda e: app.restore())
+        self.canvas.bind("<Configure>", lambda e: self.render())
+        self.bind("<Configure>", self.moved)
+        self.protocol("WM_DELETE_WINDOW", self.dismiss)
+        self.shown = False
+        self.summary = ""
+        self.hold_until = 0.0
+        self.dismissed = False
+        self.save_job: Optional[str] = None
+        self.geometry(self.start_box())
+
+    def start_box(self) -> str:
+        match = re.fullmatch(r"(\d+)x(\d+)([+-]\d+)([+-]\d+)", config_data.get("widget_box", ""))
+        screen_w, screen_h = self.winfo_screenwidth(), self.winfo_screenheight()
+        if match:
+            w, h = int(match[1]), int(match[2])
+            x, y = int(match[3]), int(match[4])
+            w = min(max(w, self.SMALLEST[0]), self.LARGEST[0])
+            h = min(max(h, self.SMALLEST[1]), self.LARGEST[1])
+            if 0 <= x <= screen_w - 80 and 0 <= y <= screen_h - 80:
+                return f"{w}x{h}+{x}+{y}"
+        w, h = self.DEFAULT
+        return f"{w}x{h}+{screen_w - w - 24}+{screen_h - h - 80}"
+
+    def moved(self, event):
+        if event.widget is not self or not self.shown:
+            return
+        if self.save_job:
+            self.after_cancel(self.save_job)
+        self.save_job = self.after(400, self.remember)
+
+    def remember(self):
+        self.save_job = None
+        box = self.geometry()
+        if re.fullmatch(r"\d+x\d+[+-]\d+[+-]\d+", box):
+            config_data["widget_box"] = box
+            save_config()
+
+    def dismiss(self):
+        self.dismissed = True
+        self.withdraw()
+        self.shown = False
+
+    def begin(self):
+        self.summary = ""
+        self.hold_until = 0.0
+        self.dismissed = False
+
+    def finish(self, text: str):
+        self.summary = text
+        self.hold_until = time.time() + 8
+
+    def app_focused(self) -> bool:
+        widget = self.app.root.focus_displayof()
+        return widget is not None and widget.winfo_toplevel() is not self
+
+    def sync(self):
+        active = self.app.batch_running or time.time() < self.hold_until
+        want = config_data.get("widget", "1") == "1" and active and not self.dismissed and not self.app_focused()
+        if want and not self.shown:
+            self.deiconify()
+            self.shown = True
+        elif not want and self.shown:
+            self.withdraw()
+            self.shown = False
+        if self.shown:
+            self.render()
+
+    def render(self):
+        canvas = self.canvas
+        canvas.configure(bg=BG)
+        self.configure(bg=BG)
+        canvas.delete("all")
+        w, h = canvas.winfo_width(), canvas.winfo_height()
+        if w < 20:
+            return
+        app = self.app
+        total = max(app.total, 1)
+        fraction = min(1.0, app.done / total)
+        top = max(8, (h - 54) / 2)
+        title = state.asset_type or "Reupload"
+        canvas.create_text(12, top, text=title, anchor="nw", font=(FONT, 10, "bold"), fill=TEXT)
+        canvas.create_text(w - 12, top + 1, text=f"{app.done} / {app.total}", anchor="ne", font=(FONT, 9), fill=MUTED)
+        bar = top + 26
+        canvas.create_rectangle(12, bar, w - 12, bar + 4, fill=LINE, outline=LINE)
+        if fraction > 0:
+            canvas.create_rectangle(12, bar, 12 + (w - 24) * fraction, bar + 4, fill=ACCENT, outline=ACCENT)
+        if self.summary:
+            line = self.summary
+        else:
+            elapsed = time.time() - app.batch_started
+            eta = left_text(elapsed / app.done * (app.total - app.done)) if app.done and elapsed > 3 else "starting"
+            line = f"{int(fraction * 100)}%  \u00b7  {eta}"
+            if app.failed:
+                line += f"  \u00b7  {app.failed} failed"
+        canvas.create_text(12, bar + 12, text=line, anchor="nw", font=(FONT, 9), fill=MUTED)
+
+
 class SetupWindow:
     def __init__(self, root: tk.Tk):
         global APP_ROOT
@@ -3324,8 +3505,10 @@ class SetupWindow:
         place_window(root, 560, 540)
 
         self.build_ui()
+        self.mini = MiniWidget(self)
         state.listener = lambda kind, value: self.events.put((kind, value))
         self.poll()
+        self.watch_mini()
         threading.Thread(target=self.look_for_update, daemon=True).start()
         if self.remember.get() and self.cookie.get().strip() and self.api_key.get().strip():
             self.start_saved()
@@ -3337,7 +3520,6 @@ class SetupWindow:
         root.configure(bg=BG)
         self.shell = tk.Frame(root, bg=BG)
         self.shell.pack(fill="both", expand=True)
-        GearButton(self.shell, self.open_settings).place(relx=1.0, x=-18, y=8, anchor="ne")
 
         self.stepper = Stepper(self.shell, 4)
         self.stepper.pack(anchor="w", padx=32, pady=(48, 0))
@@ -3353,6 +3535,9 @@ class SetupWindow:
         text_label(self.footer, f"v{cached_version()}", 9, MUTED).place(relx=0.5, rely=0.5, anchor="center")
 
         self.pages = [self.cookie_page(), self.key_page(), self.mode_page(), self.run_page()]
+        self.gear = GearButton(self.shell, self.open_settings)
+        self.gear.place(relx=1.0, x=-18, y=8, anchor="ne")
+        tk.Misc.tkraise(self.gear)
 
     def status_style(self) -> Tuple[str, str]:
         return {
@@ -3593,6 +3778,7 @@ class SetupWindow:
             self.body.pack_configure(pady=(26, 14))
             self.stepper.set(index)
         self.refresh()
+        tk.Misc.tkraise(self.gear)
         if index == 0:
             self.cookie_field.focus()
         elif index == 1:
@@ -3765,6 +3951,7 @@ class SetupWindow:
             self.total, self.done, self.failed = value, 0, 0
             self.batch_started = time.time()
             self.reasons = []
+            self.mini.begin()
             self.assets.clear()
             self.log_link.pack_forget()
         elif kind == "asset_start":
@@ -3778,8 +3965,13 @@ class SetupWindow:
                 self.reasons.append(reason)
         if kind == "batch_end":
             self.batch_running = False
+            self.mini.finish(f"Finished  \u00b7  {self.done - self.failed} done, {self.failed} failed")
             self.assets.limited_until = 0.0
         self.show_counter(kind == "batch_end", value if kind == "batch_end" else "")
+
+    def watch_mini(self):
+        self.mini.sync()
+        self.root.after(400, self.watch_mini)
 
     def show_wait(self):
         if not self.batch_running or not self.assets.limited_until:
@@ -3911,6 +4103,7 @@ class SetupWindow:
             self.tray = None
         self.root.deiconify()
         self.root.lift()
+        self.root.focus_force()
 
     def quit_app(self):
         if not state.busy:
@@ -4195,6 +4388,77 @@ def run_app():
     root.mainloop()
 
 
+def attach_console():
+    if os.name != "nt":
+        return
+    import ctypes
+    if ctypes.windll.kernel32.AttachConsole(-1):
+        sys.stdout = sys.stderr = open("CONOUT$", "w", encoding="utf-8")
+
+
+def run_headless(options) -> int:
+    global SEARCH_MODE, FAST_MODE
+    attach_console()
+    load_config()
+    cookie = os.environ.get(options.cookie_env, "") if options.cookie_env else load_secret(COOKIE_FILE)
+    key = os.environ.get(options.key_env, "") if options.key_env else config_data.get("api_key", "")
+    cookie, key = cookie.strip(), key.strip()
+    if not cookie or not key:
+        print("No cookie or API key. Open the app once to save them, or use --cookie-env and --key-env.")
+        return 2
+    problem = check_api_key(key)
+    if problem:
+        print(problem)
+        return 2
+    try:
+        client = RobloxClient(cookie, key)
+    except Exception as e:
+        print(e)
+        return 2
+
+    port = options.port or int(config_data.get("port", "38073"))
+    SEARCH_MODE = options.search or config_data.get("mode", "smart")
+    FAST_MODE = options.fast or config_data.get("fast") == "1"
+    if options.no_backup:
+        config_data["backup"] = "0"
+    ReuploaderRequestHandler.client = client
+    try:
+        server = HTTPServer(("127.0.0.1", port), ReuploaderRequestHandler)
+    except OSError:
+        print(f"Port {port} is busy.")
+        return 3
+
+    totals = {"done": 0, "failed": 0, "jobs": 0}
+
+    def listen(kind: str, value: Any):
+        if kind == "batch_start":
+            totals["jobs"] += 1
+            print(f"{state.asset_type}: {value} assets")
+        elif kind == "asset_done":
+            asset_id, ok, reason, _ = value
+            totals["done"] += 1
+            totals["failed"] += 0 if ok else 1
+            print(f"{asset_id} {'ok' if ok else 'failed: ' + reason}")
+        elif kind == "batch_end":
+            print(f"Job finished: {totals['done'] - totals['failed']} done, {totals['failed']} failed")
+
+    state.listener = listen
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print(f"ready at localhost:{port}")
+    try:
+        while True:
+            time.sleep(0.5)
+            if options.exit_after_job and totals["jobs"] and not state.busy:
+                deadline = time.time() + 60
+                while not state.finished and time.time() < deadline:
+                    time.sleep(0.5)
+                break
+    except KeyboardInterrupt:
+        pass
+    server.shutdown()
+    return 1 if totals["failed"] else 0
+
+
 def report_crash():
     details = traceback.format_exc()
     path = data_path("crash.log")
@@ -4217,8 +4481,18 @@ def main():
     scrub_inherited_env()
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["install", "update"])
+    parser.add_argument("--headless", action="store_true", help="run without a window")
+    parser.add_argument("--port", type=int, help="port to listen on")
+    parser.add_argument("--search", dest="search", choices=["normal", "smart", "popular"])
+    parser.add_argument("--fast", action="store_true")
+    parser.add_argument("--no-backup", action="store_true")
+    parser.add_argument("--cookie-env", help="environment variable holding the .ROBLOSECURITY cookie")
+    parser.add_argument("--key-env", help="environment variable holding the API key")
+    parser.add_argument("--exit-after-job", action="store_true", help="exit once the first job is done")
     options = parser.parse_args()
     try:
+        if options.headless:
+            sys.exit(run_headless(options))
         if options.mode:
             run_installer(options.mode)
         else:
