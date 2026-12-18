@@ -15,7 +15,8 @@ $pythonVersion = "3.12.10"
 $root = Split-Path $env:SETUP -Parent
 $stuff = Join-Path $root "otherstuff"
 $data = Join-Path $stuff "data"
-$app = Join-Path $root "AssetReuploader.exe"
+$app = Join-Path $root "AssetReuploader.lnk"
+$legacy = Join-Path $root "AssetReuploader.exe"
 $target = Join-Path $stuff "python"
 $python = Join-Path $target "python.exe"
 $pythonw = Join-Path $target "pythonw.exe"
@@ -54,9 +55,11 @@ function Get-File($url, $path) {
     }
 }
 
-if (Test-Path $app) {
-    Start-Process -FilePath $app
-    exit 0
+foreach ($existing in $app, $legacy) {
+    if (Test-Path $existing) {
+        Start-Process -FilePath $existing
+        exit 0
+    }
 }
 
 try {
