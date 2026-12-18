@@ -43,7 +43,7 @@ def request_pause():
     time.sleep(FAST_REQ_DELAY if FAST_MODE else REQUEST_DELAY)
 
 
-VERSION = "3.0.2"
+VERSION = "3.0.4"
 UPDATE_REPO = "fuazki/Asset-Reuploader"
 UPDATE_BRANCH = "main"
 
@@ -78,7 +78,10 @@ config_data: Dict[str, str] = {}
 
 def locate_root() -> str:
     if getattr(sys, "frozen", False):
-        return os.path.dirname(sys.executable)
+        here = os.path.dirname(sys.executable)
+        if os.path.basename(here) == "app" and os.path.basename(os.path.dirname(here)) == "otherstuff":
+            return os.path.dirname(os.path.dirname(here))
+        return here
     here = os.path.dirname(os.path.abspath(__file__))
     if os.path.basename(here) == "otherstuff":
         return os.path.dirname(here)
@@ -1523,10 +1526,12 @@ class ReuploaderRequestHandler(BaseHTTPRequestHandler):
 
 APP_NAME = "AssetReuploader"
 EXE_NAME = APP_NAME + (".exe" if os.name == "nt" else "")
+SHORTCUT_NAME = APP_NAME + ".lnk"
 PLUGIN_NAME = "AssetReuploader.rbxmx"
 SCRIPT_NAME = "Reuploader.py"
 SCRIPT_PATH = os.path.join(STUFF_DIR, SCRIPT_NAME)
 BUILD_DIR = os.path.join(STUFF_DIR, "build")
+APP_DIR = os.path.join(STUFF_DIR, "app")
 LOG_FILE = os.path.join(DATA_DIR, "setup.log")
 RAW_URL = "https://raw.githubusercontent.com/{repo}/{branch}/{name}"
 PACKAGES = ["requests==2.32.3", "pyinstaller==6.11.1", "pillow==11.0.0", "PySide6-Essentials==6.8.1"]
@@ -1704,7 +1709,7 @@ def pull_source(journal: Journal) -> Optional[str]:
         def show(done: int, total: int, name=name, number=number):
             journal.on_activity(f"Downloading {name}: {megabytes(done, total)}")
             if total:
-                journal.on_fraction((number + done / total) / 2)
+                journal.on_fraction((number + done / total) / 2 * 0.95)
 
         journal.on_activity(f"Connecting to GitHub for {name}")
         url = RAW_URL.format(repo=UPDATE_REPO, branch=UPDATE_BRANCH, name=name)
@@ -1726,6 +1731,7 @@ def pull_source(journal: Journal) -> Optional[str]:
         with open(path + ".new", "wb") as f:
             f.write(data)
         os.replace(path + ".new", path)
+    journal.on_fraction(1.0)
     return None
 
 
@@ -1735,6 +1741,65 @@ def pip_reports_progress() -> bool:
         return parse_version(version("pip"))[:2] >= (24, 1)
     except Exception:
         return False
+
+
+def plan_downloads(journal: Journal) -> Dict[str, int]:
+    report = os.path.join(STUFF_DIR, "pip_report.json")
+    command = [interpreter(), "-m", "pip", "install", "--dry-run", "--quiet", "--no-input",
+               "--disable-pip-version-check", "--report", report, *PACKAGES]
+    try:
+        run(journal, command)
+        with open(report, "r", encoding="utf-8") as f:
+            items = json.load(f).get("install", [])
+        urls = [item["download_info"]["url"] for item in items if item.get("download_info", {}).get("url", "").startswith("http")]
+
+        def size_of(url: str) -> int:
+            request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": APP_NAME})
+            with urllib.request.urlopen(request, timeout=20) as reply:
+                return int(reply.headers.get("Content-Length", 0))
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            sizes = list(pool.map(size_of, urls))
+        if not all(sizes):
+            return {}
+        return {urllib.parse.unquote(url.rsplit("/", 1)[1]): size for url, size in zip(urls, sizes)}
+    except (StepFailed, OSError, ValueError, KeyError, TypeError) as e:
+        journal.write(f"download sizes unknown: {e}\n")
+        return {}
+    finally:
+        remove_file(report)
+
+
+def sized_watcher(journal: Journal, sizes: Dict[str, int]) -> Callable[[str], None]:
+    total = sum(sizes.values())
+    state_ = {"finished": 0, "file": "", "partial": 0}
+
+    def move():
+        done = state_["finished"] + state_["partial"]
+        journal.on_fraction(0.04 + 0.88 * min(1.0, done / total if total else 1.0))
+
+    def watch(line: str):
+        text = line.strip()
+        progress = re.match(r"Progress (\d+) of (\d+)", text)
+        if progress and state_["file"]:
+            state_["partial"] = min(int(progress.group(1)), sizes[state_["file"]])
+            journal.on_activity(f"Downloading {state_['file'].split('-')[0]}: {megabytes(int(progress.group(1)), int(progress.group(2)))}")
+            move()
+            return
+        if text.startswith(("Downloading ", "Using cached ")) and ".metadata" not in text:
+            name = next((n for n in sizes if n in urllib.parse.unquote(text)), "")
+            if name and name != state_["file"]:
+                if state_["file"]:
+                    state_["finished"] += sizes[state_["file"]]
+                state_["file"], state_["partial"] = name, 0
+                journal.on_activity(("Downloading " if text.startswith("Downloading") else "Found ") + name.split("-")[0])
+                move()
+        elif text.startswith("Installing collected"):
+            state_["finished"], state_["partial"], state_["file"] = total, 0, ""
+            journal.on_activity("Installing the downloaded packages")
+            journal.on_fraction(0.93)
+
+    return watch
 
 
 def pip_watcher(journal: Journal) -> Callable[[str], None]:
@@ -1767,10 +1832,14 @@ def install_packages(journal: Journal) -> Optional[str]:
     if pip_reports_progress():
         command += ["--progress-bar", "raw"]
     command += PACKAGES
+    journal.on_activity("Checking what is needed")
+    sizes = plan_downloads(journal)
+    journal.on_fraction(0.04)
     for attempt in (1, 2, 3):
         try:
             journal.on_activity("Checking what is needed")
-            run(journal, command, pip_watcher(journal))
+            run(journal, command, sized_watcher(journal, sizes) if sizes else pip_watcher(journal))
+            journal.on_fraction(1.0)
             return None
         except StepFailed:
             if attempt == 3:
@@ -1792,16 +1861,47 @@ def install_plugin(journal: Journal) -> Optional[str]:
     return None
 
 
-def swap_in(built: str, target: str):
+def swap_app(built: str, target: str):
     deadline = time.time() + 120
-    while True:
+    parked = target + ".old"
+    shutil.rmtree(parked, ignore_errors=True)
+    while os.path.exists(target):
         try:
-            os.replace(built, target)
-            return
-        except PermissionError:
+            os.rename(target, parked)
+            break
+        except OSError:
             if time.time() > deadline:
                 raise StepFailed("The old version is still open. Close it and run Setup again.")
             time.sleep(1)
+    try:
+        os.rename(built, target)
+    except OSError:
+        if os.path.exists(parked) and not os.path.exists(target):
+            os.rename(parked, target)
+        raise StepFailed("The new version could not be put in place.")
+    shutil.rmtree(parked, ignore_errors=True)
+
+
+def write_shortcut(journal: Journal, exe: str):
+    if os.name != "nt":
+        return
+    link = os.path.join(ROOT_DIR, SHORTCUT_NAME)
+    script = (
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($args[0]);"
+        "$s.TargetPath = $args[1]; $s.WorkingDirectory = $args[2]; $s.IconLocation = $args[1]; $s.Save()"
+    )
+    run(journal, ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script, link, exe, ROOT_DIR])
+    legacy = os.path.join(ROOT_DIR, EXE_NAME)
+    if os.path.exists(legacy):
+        try:
+            os.remove(legacy)
+        except OSError:
+            journal.write("the old single-file app is still open and was left in place\n")
+
+
+def app_exe() -> str:
+    packed = os.path.join(APP_DIR, EXE_NAME)
+    return packed if os.path.exists(packed) else os.path.join(ROOT_DIR, EXE_NAME)
 
 
 def write_launcher(journal: Journal):
@@ -1842,7 +1942,8 @@ BUILD_PHASES = [
     ("Looking for dynamic libraries", 0.4, "Collecting libraries"),
     ("Building PYZ", 0.55, "Packing the program"),
     ("Building PKG", 0.65, "Compressing"),
-    ("Building EXE", 0.9, "Writing the app"),
+    ("Building EXE", 0.85, "Writing the app"),
+    ("Building COLLECT", 0.93, "Collecting the files"),
 ]
 
 
@@ -1852,7 +1953,7 @@ def build_app(journal: Journal) -> Optional[str]:
     icon = make_icon(journal)
     command = [
         interpreter(), "-m", "PyInstaller",
-        "--noconfirm", "--clean", "--onefile", "--noconsole",
+        "--noconfirm", "--clean", "--onedir", "--noconsole",
         *(["--icon", icon] if icon else []),
         "--name", APP_NAME,
         "--distpath", dist,
@@ -1860,19 +1961,37 @@ def build_app(journal: Journal) -> Optional[str]:
         "--specpath", BUILD_DIR,
         SCRIPT_PATH,
     ]
+    history = os.path.join(user_dir(), "build_lines")
+    try:
+        expected = int(read_text(history).strip())
+    except ValueError:
+        expected = 0
+    lines = [0]
+
     def watch(line: str):
+        lines[0] += 1
         for marker, fraction, text in BUILD_PHASES:
             if marker in line:
                 journal.on_activity(text)
-                journal.on_fraction(fraction)
+                if not expected:
+                    journal.on_fraction(fraction)
+        if expected:
+            journal.on_fraction(min(0.95, lines[0] / expected))
 
     try:
         journal.on_activity("Starting the compiler")
         run(journal, command, watch)
-        built = os.path.join(dist, EXE_NAME)
-        if not os.path.exists(built):
+        built = os.path.join(dist, APP_NAME)
+        if not os.path.exists(os.path.join(built, EXE_NAME)):
             raise StepFailed("The build did not produce an app.")
-        swap_in(built, os.path.join(ROOT_DIR, EXE_NAME))
+        journal.on_fraction(0.96)
+        os.makedirs(user_dir(), exist_ok=True)
+        with open(history, "w", encoding="utf-8") as f:
+            f.write(str(lines[0]))
+        swap_app(built, APP_DIR)
+        journal.on_fraction(0.98)
+        write_shortcut(journal, os.path.join(APP_DIR, EXE_NAME))
+        journal.on_fraction(1.0)
     except StepFailed as e:
         journal.write(f"build failed: {e}\n")
         write_launcher(journal)
@@ -1887,7 +2006,7 @@ def finish(journal: Journal) -> Optional[str]:
     if version:
         with open(VERSION_FILE, "w", encoding="utf-8") as f:
             f.write(version + "\n")
-    if os.path.exists(os.path.join(ROOT_DIR, EXE_NAME)):
+    if os.path.exists(os.path.join(APP_DIR, EXE_NAME)):
         for name in os.listdir(ROOT_DIR):
             if "setup" in name.lower() and name.lower().endswith(".bat"):
                 try:
@@ -1898,7 +2017,7 @@ def finish(journal: Journal) -> Optional[str]:
 
 
 def launch_app():
-    exe = os.path.join(ROOT_DIR, EXE_NAME)
+    exe = app_exe()
     command = [exe] if os.path.exists(exe) else [windowed_interpreter(), SCRIPT_PATH]
     subprocess.Popen(command, cwd=ROOT_DIR, env=clean_env(), close_fds=True)
 
@@ -2534,6 +2653,52 @@ class StepList(tk.Canvas):
             draw_spinner(self, x, y, BG)
 
 
+class StepBar(tk.Canvas):
+    HEIGHT = 6
+    GAP = 6
+
+    def __init__(self, parent, count: int):
+        super().__init__(parent, width=PROGRESS_WIDTH, height=self.HEIGHT, bg=BG, highlightthickness=0)
+        self.count = count
+        self.targets = [0.0] * count
+        self.shown = [0.0] * count
+        self.color = ACCENT
+        self.tick()
+
+    def update_to(self, index: int, fraction: float):
+        for number in range(self.count):
+            wanted = 1.0 if number < index else fraction if number == index else 0.0
+            self.targets[number] = max(self.targets[number], wanted)
+
+    def complete(self):
+        self.targets = [1.0] * self.count
+        self.color = GOOD
+
+    def fail(self):
+        self.color = BAD
+
+    def pill(self, left: float, right: float, color: str):
+        width = right - left
+        radius = min(self.HEIGHT / 2, width / 2)
+        points = [left + radius, 0, right - radius, 0, right, 0, right, radius, right, self.HEIGHT - radius,
+                  right, self.HEIGHT, right - radius, self.HEIGHT, left + radius, self.HEIGHT, left, self.HEIGHT,
+                  left, self.HEIGHT - radius, left, radius, left, 0]
+        self.create_polygon(points, smooth=True, fill=color, outline="")
+
+    def tick(self):
+        self.delete("all")
+        width = (PROGRESS_WIDTH - self.GAP * (self.count - 1)) / self.count
+        for number in range(self.count):
+            self.shown[number] = max(self.shown[number], self.shown[number] + (self.targets[number] - self.shown[number]) * 0.25)
+            if self.targets[number] - self.shown[number] < 0.002:
+                self.shown[number] = self.targets[number]
+            left = number * (width + self.GAP)
+            self.pill(left, left + width, PANEL)
+            if self.shown[number] * width >= 1:
+                self.pill(left, left + max(self.shown[number] * width, 4), self.color)
+        self.after(33, self.tick)
+
+
 class InstallWindow:
     def __init__(self, root: tk.Tk, mode: str, steps: List[Step]):
         self.root = root
@@ -2546,7 +2711,7 @@ class InstallWindow:
         root.configure(bg=BG)
         root.resizable(False, False)
         apply_icon(root)
-        place_window(root, 520, 470)
+        place_window(root, 520, 494)
 
         frame = tk.Frame(root, bg=BG)
         frame.pack(fill="both", expand=True, padx=32, pady=26)
@@ -2562,6 +2727,8 @@ class InstallWindow:
         self.started = self.changed = time.time()
         self.list = StepList(frame, [label for label, _ in steps])
         self.list.pack(pady=(14, 0))
+        self.bar = StepBar(frame, len(steps))
+        self.bar.pack(pady=(12, 0))
         self.counter = text_label(frame, "", 9, MUTED)
         self.counter.pack(fill="x", pady=(10, 0))
         self.activity = text_label(frame, "", 9, TEXT, wraplength=PROGRESS_WIDTH)
@@ -2633,6 +2800,7 @@ class InstallWindow:
         self.root.after(100, self.poll)
 
     def show_progress(self):
+        self.bar.update_to(self.index, self.fraction)
         done = sum(self.weights[:self.index]) + self.weights[self.index] * self.fraction
         value = done / sum(self.weights)
         minutes, seconds = divmod(int(time.time() - self.started), 60)
@@ -2649,6 +2817,7 @@ class InstallWindow:
 
     def complete(self, note: str):
         self.finished = True
+        self.bar.complete()
         self.activity.configure(text="")
         self.heading.configure(text="All set", fg=GOOD)
         self.counter.configure(text="")
@@ -2664,6 +2833,7 @@ class InstallWindow:
     def fail(self, message: str):
         self.finished = True
         self.list.failed = True
+        self.bar.fail()
         self.activity.configure(text="")
         self.heading.configure(text="Update could not finish" if self.mode == "update" else "Setup could not finish", fg=BAD)
         self.counter.configure(text="")
