@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import configparser
+import hashlib
 import importlib
 import json
 import math
@@ -42,7 +43,7 @@ def request_pause():
     time.sleep(FAST_REQ_DELAY if FAST_MODE else REQUEST_DELAY)
 
 
-VERSION = "3.0.0"
+VERSION = "3.0.2"
 UPDATE_REPO = "fuazki/Asset-Reuploader"
 UPDATE_BRANCH = "main"
 
@@ -105,6 +106,101 @@ def user_dir() -> str:
 
 def backup_dir() -> str:
     return os.path.join(user_dir(), "Backups")
+
+
+CACHE_FILE = "upload_cache.json"
+CACHE_LIMIT = 50000
+
+
+class UploadCache:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items: Optional[Dict[str, List[float]]] = None
+        self.unsaved = 0
+
+    def path(self) -> str:
+        return os.path.join(user_dir(), CACHE_FILE)
+
+    def load(self) -> Dict[str, List[float]]:
+        if self.items is None:
+            try:
+                with open(self.path(), "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                self.items = {k: v for k, v in data.items() if isinstance(v, list) and len(v) == 2}
+            except (OSError, ValueError, AttributeError):
+                self.items = {}
+        return self.items
+
+    def get(self, key: str) -> int:
+        with self.lock:
+            entry = self.load().get(key)
+            return int(entry[0]) if entry else 0
+
+    def put(self, key: str, new_id: int):
+        with self.lock:
+            items = self.load()
+            items[key] = [new_id, time.time()]
+            self.unsaved += 1
+            if len(items) > CACHE_LIMIT:
+                for old in sorted(items, key=lambda k: items[k][1])[: len(items) - CACHE_LIMIT]:
+                    del items[old]
+            if self.unsaved >= 25:
+                self.write()
+
+    def write(self):
+        self.unsaved = 0
+        try:
+            os.makedirs(user_dir(), exist_ok=True)
+            with open(self.path() + ".new", "w", encoding="utf-8") as f:
+                json.dump(self.items, f)
+            os.replace(self.path() + ".new", self.path())
+        except OSError as e:
+            print(f"cache write failed: {e}")
+
+    def flush(self):
+        with self.lock:
+            if self.items is not None and self.unsaved:
+                self.write()
+
+    def clear(self):
+        with self.lock:
+            self.items = {}
+            self.unsaved = 0
+            remove_file(self.path())
+
+    def count(self) -> int:
+        with self.lock:
+            return len(self.load()) // 2
+
+
+upload_cache = UploadCache()
+
+
+def cache_enabled() -> bool:
+    return config_data.get("cache", "1") == "1"
+
+
+def cache_scope(client: "RobloxClient", asset_type: str, group_id: int) -> str:
+    owner = f"g{group_id}" if group_id else f"u{getattr(client, 'user_id', 0)}"
+    return f"{asset_type}|{owner}"
+
+
+def skip_own_enabled() -> bool:
+    return config_data.get("skip_own", "1") == "1"
+
+
+def owned_by_target(client: "RobloxClient", owner_id: Any, owner_type: Any, creator_id: int, is_group: bool) -> bool:
+    kind = str(owner_type).lower()
+    if is_group:
+        return kind in ("group", "2") and int(owner_id or 0) == int(creator_id or 0) > 0
+    return kind in ("user", "1") and int(owner_id or 0) == int(getattr(client, "user_id", 0) or 0) > 0
+
+
+def cache_summary() -> str:
+    count = upload_cache.count()
+    if not count:
+        return "Nothing remembered yet"
+    return f"{count} file{'s' if count != 1 else ''} remembered"
 
 
 def backup_summary() -> str:
@@ -758,10 +854,16 @@ class ReuploadState:
         self.export_history: List[Dict[str, int]] = []
         self.lock = threading.Lock()
         self.asset_type = ""
+        self.reused = 0
+        self.owned = 0
         self.listener: Callable[[str, Any], None] = lambda kind, value: None
 
-    def add_item(self, old_id: int, new_id: int):
+    def add_item(self, old_id: int, new_id: int, reused: bool = False, owned: bool = False):
         with self.lock:
+            if reused:
+                self.reused += 1
+            if owned:
+                self.owned += 1
             item = {"oldId": old_id, "newId": new_id}
             self.response_history.append(item)
             self.export_history.append(item)
@@ -1155,6 +1257,8 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
     start_time = time.time()
     stopped = ""
     state.asset_type = asset_type
+    state.reused = 0
+    state.owned = 0
     state.listener("batch_start", len(ids))
     if asset_type == "Sound":
         left = audio_uploads_left(client)
@@ -1199,6 +1303,15 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
             asset_name = info.get("name", f"Asset_{asset_id}")
 
             print(f"fetching asset: {asset_id}")
+            group_id = creator_id if is_group else 0
+            scope = cache_scope(client, asset_type, group_id)
+
+            if cache_enabled():
+                earlier = upload_cache.get(f"{scope}|id:{asset_id}")
+                if earlier:
+                    print(f"reusing {earlier} for {asset_id}")
+                    state.add_item(asset_id, earlier, reused=True)
+                    return ""
 
             try:
                 details = get_asset_details(client, asset_id)
@@ -1214,6 +1327,11 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
                     or 0
                 )
                 asset_creator_type = asset_creator.get("CreatorType")
+
+                if skip_own_enabled() and owned_by_target(client, asset_creator_id, asset_creator_type, creator_id, bool(is_group)):
+                    print(f"asset {asset_id} already belongs to the target creator")
+                    state.add_item(asset_id, asset_id, owned=True)
+                    return ""
 
                 creator_places = get_all_creator_place_ids(
                     client,
@@ -1248,7 +1366,6 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
                             print(
                                 f"smart mode learned placeId={accepted_place_id}"
                             )
-                group_id = creator_id if is_group else 0
 
                 if asset_type == "Image":
                     texture_id = decal_texture_id(asset_bytes)
@@ -1258,6 +1375,15 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
                         )
                 elif asset_type == "Mesh":
                     record(f"mesh file starts with {asset_bytes[:12]!r}, {len(asset_bytes)} bytes")
+
+                content_key = f"{scope}|sha:{hashlib.sha256(asset_bytes).hexdigest()}"
+                if cache_enabled():
+                    earlier = upload_cache.get(content_key)
+                    if earlier:
+                        print(f"reusing {earlier} for {asset_id}, same file")
+                        upload_cache.put(f"{scope}|id:{asset_id}", earlier)
+                        state.add_item(asset_id, earlier, reused=True)
+                        return ""
 
                 new_id = 0
                 if asset_type == "Image":
@@ -1271,6 +1397,9 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
 
                 if new_id > 0:
                     print(f"successful {asset_id}")
+                    if cache_enabled():
+                        upload_cache.put(content_key, new_id)
+                        upload_cache.put(f"{scope}|id:{asset_id}", new_id)
                     state.add_item(asset_id, new_id)
                     return ""
                 return f"asset {asset_id} failed: uploader returned no asset ID"
@@ -1304,6 +1433,7 @@ def process_reupload_task(req: Dict[str, Any], client: RobloxClient):
 
     print(f"finished in {int(time.time() - start_time)}s")
 
+    upload_cache.flush()
     state.busy = False
     state.finished = False
     state.listener("batch_end", stopped)
@@ -2074,7 +2204,7 @@ def duration_text(seconds: float) -> str:
     return f"{minutes} min {rest} s" if minutes else f"{rest} s"
 
 
-def report_embed(kind: str, uploaded: int, failed: int, seconds: float, reasons: List[str], stopped: str) -> Dict[str, Any]:
+def report_embed(kind: str, uploaded: int, failed: int, seconds: float, reasons: List[str], stopped: str, reused: int = 0, owned: int = 0) -> Dict[str, Any]:
     if stopped:
         note = stopped
     elif failed:
@@ -2102,7 +2232,8 @@ def report_embed(kind: str, uploaded: int, failed: int, seconds: float, reasons:
             {"name": "Succeeded", "value": str(uploaded), "inline": True},
             {"name": "Failed", "value": str(failed), "inline": True},
             {"name": "Took", "value": duration_text(seconds), "inline": True},
-        ],
+        ] + ([{"name": "Reused", "value": str(reused), "inline": True}] if reused else [])
+        + ([{"name": "Already yours", "value": str(owned), "inline": True}] if owned else []),
     }
 
 
@@ -3523,11 +3654,14 @@ class SettingsPage(BaseWidget):
         outer = W.QHBoxLayout(box)
         outer.setContentsMargins(12, 9, 12, 10)
         left = column(None)
-        left.addWidget(caption(title, 10))
-        if hint:
-            left.addWidget(caption(hint, 8, MUTED))
-        outer.addLayout(left)
-        outer.addStretch()
+        for text, size, color in ((title, 10, None), (hint, 8, MUTED)):
+            if text:
+                label = caption(text, size, color)
+                label.setWordWrap(True)
+                label.setMinimumWidth(0)
+                label.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Minimum)
+                left.addWidget(label)
+        outer.addLayout(left, 1)
         right = W.QHBoxLayout()
         right.setSpacing(6)
         outer.addLayout(right)
@@ -3535,7 +3669,10 @@ class SettingsPage(BaseWidget):
         return right
 
     def note(self, layout, key: str):
-        label = caption("", 8, MUTED, wrap=360)
+        label = caption("", 8, MUTED)
+        label.setWordWrap(True)
+        label.setMinimumWidth(0)
+        label.setSizePolicy(W.QSizePolicy.Policy.Ignored, W.QSizePolicy.Policy.Minimum)
         label.hide()
         layout.addSpacing(4)
         layout.addWidget(label)
@@ -3568,6 +3705,26 @@ class SettingsPage(BaseWidget):
         right.addWidget(Segmented(self.inner, modes, self.app.mode_value, self.app.mode_changed))
         right = self.row(box, "Fast mode", f"{FAST_WORKERS} assets at a time")
         right.addWidget(Toggle(self.inner, self.app.fast_value, self.app.fast_changed))
+        right = self.row(box, "Skip assets you already own", "Assets owned by the account or group you upload to stay as they are")
+        right.addWidget(Toggle(self.inner, config_data.get("skip_own", "1") == "1", self.skip_own_changed))
+        right = self.row(box, "Reuse earlier uploads", "The same file is not uploaded twice, the earlier ID is used")
+        right.addWidget(Toggle(self.inner, config_data.get("cache", "1") == "1", self.cache_changed))
+        right = self.row(box, "Upload memory")
+        right.addWidget(self.small_button("Clear", self.clear_cache, 64))
+        self.note(box, "cache")
+        self.say("cache", cache_summary())
+
+    def skip_own_changed(self, value: bool):
+        config_data["skip_own"] = "1" if value else "0"
+        save_config()
+
+    def cache_changed(self, value: bool):
+        config_data["cache"] = "1" if value else "0"
+        save_config()
+
+    def clear_cache(self):
+        upload_cache.clear()
+        self.say("cache", "Upload memory cleared.", GOOD)
 
     def build_connection(self):
         box = self.section("Connection")
@@ -4451,7 +4608,7 @@ class SetupWindow(BaseWindow):
             if not url or not (self.failed or config_data.get("webhook_every", "1") == "1"):
                 return
             report = self.failure_report() if self.failed and config_data.get("webhook_attach", "1") == "1" else None
-            embed = report_embed(state.asset_type, self.done - self.failed, self.failed, took, self.reasons, stopped)
+            embed = report_embed(state.asset_type, self.done - self.failed, self.failed, took, self.reasons, stopped, state.reused, state.owned)
             threading.Thread(target=self.send_report, args=(url, embed, report), daemon=True).start()
         elif took > notify_seconds():
             notify(headline, summary)
@@ -4466,11 +4623,21 @@ class SetupWindow(BaseWindow):
         if problem:
             log_error(f"webhook: {problem}")
 
+    @staticmethod
+    def savings() -> List[str]:
+        found = []
+        if state.reused:
+            found.append(f"{state.reused} reused")
+        if state.owned:
+            found.append(f"{state.owned} already yours")
+        return found
+
     def show_counter(self, ended: bool, stopped: str):
         uploaded = self.done - self.failed
         if not ended:
             headline = f"{self.done} / {self.total}"
             parts = [f"{self.failed} failed"] if self.failed else []
+            parts += self.savings()
             if self.done:
                 spent = time.time() - self.batch_started
                 parts.append(time_left(spent / self.done * (self.total - self.done)))
@@ -4485,7 +4652,7 @@ class SetupWindow(BaseWindow):
             limited = sum("rate limiting" in reason for reason in self.reasons)
             if limited:
                 failures += " (rate limited)" if limited == self.failed else f", {limited} rate limited"
-            summary = stopped or (failures if self.failed else "All done")
+            summary = "  \u00b7  ".join([stopped or (failures if self.failed else "All done")] + self.savings())
         else:
             headline = "Nothing was uploaded"
             common = max(set(self.reasons), key=self.reasons.count) if self.reasons else ""
@@ -4679,7 +4846,8 @@ def run_headless(options) -> int:
             totals["failed"] += 0 if ok else 1
             print(f"{asset_id} {'ok' if ok else 'failed: ' + reason}")
         elif kind == "batch_end":
-            print(f"Job finished: {totals['done'] - totals['failed']} done, {totals['failed']} failed")
+            extra = (f", {state.reused} reused" if state.reused else "") + (f", {state.owned} already yours" if state.owned else "")
+            print(f"Job finished: {totals['done'] - totals['failed']} done, {totals['failed']} failed{extra}")
 
     state.listener = listen
     threading.Thread(target=server.serve_forever, daemon=True).start()
